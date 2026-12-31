@@ -1,0 +1,52 @@
+# كراء كار | KRAA CAR — source package
+
+Sanitized source snapshot prepared 2026-12-31 for partner review.
+There is no code-repository link: this app lives as a Muse Space
+(TypeScript web artifact), not in a Git repository.
+
+## What is included
+- `client/` — React client source (`client/src/`), PWA manifest/icons
+  (`client/pwa/`), `client/index.html`, `client/build.mjs`, tsconfig.
+  Includes the homepage hero image (`client/src/assets/hero-cars.webp`).
+- `server/src/` — server actions (`actions.ts`) and database schema
+  (`schema.ts`, Drizzle ORM / SQLite).
+- `drizzle/` — all SQL migrations (0001–0011) and the migration journal.
+- `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.base.json`,
+  `space.json`,
+  `DATA-PLAN.md`, and this README.
+
+## What is excluded
+- Live database data (`app.db` and its WAL/SHM files) — no companies,
+  cars, bookings, reviews, sessions or recovery requests.
+- Uploaded media blobs (`blobs/`), build output (`client/dist/`,
+  `server/dist/`, `.space-build*/`), `node_modules/`, audit captures,
+  harness files, and the shell-owned app icon.
+- Secrets: none are used by this app — there are no API keys, tokens or
+  sensitive env files in the source (verified by pattern scan; the only
+  email-like strings are `name@example.com` placeholders).
+
+## Stack and structure
+- Client: React 19 + TanStack Query + Tailwind CSS v4, Arabic RTL by
+  default with English/French/Spanish (`client/src/dict.ts`, `i18n.ts`).
+- Server: typed actions in `server/src/actions.ts` (the only
+  client-to-server boundary), SQLite via Drizzle (`server/src/schema.ts`).
+- Global platform: companies from any country, per-company currency,
+  display-currency conversion from admin-set exchange rates, guest
+  booking (name + phone), company-only login, free/paid plans,
+  per-car and per-company star ratings from completed bookings,
+  duplicate-email rejection, and phone account recovery.
+- Account recovery delivery: no SMS provider is configured. The admin
+  issues a one-time code (stored only as a salted hash, 15-minute
+  validity, attempt/resend limits) from the admin "Account recovery"
+  list and sends it to the company over WhatsApp.
+
+## Running / setup
+This is a Muse Space: it runs inside the Muse runtime, which provides
+`@hatch/space-sdk` (see the `file:` dependency in `package.json`) and the
+database/blob storage. Inside that environment the build is
+`bun run build` (server bundle + client bundle) and typechecking is
+`bun run typecheck`. Outside Muse the `@hatch/space-sdk` and pinned
+`lucide-react` tarball paths in `package.json` will not resolve, so the
+package is intended for code review and for rebuilding inside Muse,
+not as a standalone deployable. No environment variables or secrets are
+required by the app code itself.
