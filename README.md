@@ -1,8 +1,8 @@
 # كراء كار | KRAA CAR — source package
 
 Sanitized source snapshot prepared 2026-12-31 for partner review.
-There is no code-repository link: this app lives as a Muse Space
-(TypeScript web artifact), not in a Git repository.
+Code repository: https://github.com/hamadz1992/Kiraa.car
+The app also lives as a Muse Space (TypeScript web artifact).
 
 ## What is included
 - `client/` — React client source (`client/src/`), PWA manifest/icons
