@@ -78,6 +78,20 @@
       "when": 1798708384105,
       "tag": "0011_password_recoveries",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798708385000,
+      "tag": "0012_auth_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798708386000,
+      "tag": "0013_reports",
+      "breakpoints": true
     }
   ]
 }

@@ -1,23 +1,28 @@
 # كراء كار | KRAA CAR — source package
 
-Sanitized source snapshot prepared 2026-12-31 for partner review.
+Sanitized source snapshot prepared 2027-01-01 from the current unified
+build, including the car photo editor.
 Code repository: https://github.com/hamadz1992/Kiraa.car
-The app also lives as a Muse Space (TypeScript web artifact).
+The app also lives as a Muse Space (TypeScript web artifact): one app,
+one database, with the platform admin panel as an owner-only tab inside
+the same app.
 
 ## What is included
-- `client/` — React client source (`client/src/`), PWA manifest/icons
-  (`client/pwa/`), `client/index.html`, `client/build.mjs`, tsconfig.
-  Includes the homepage hero image (`client/src/assets/hero-cars.webp`).
+- `client/` — React client source (`client/src/`, including
+  `client/src/ImageEditor.tsx`, the car photo editor, and
+  `client/src/admin/AdminView.tsx`, the owner-only admin tab), PWA
+  manifest/icons (`client/pwa/`), `client/index.html`,
+  `client/build.mjs`, tsconfig. Includes the homepage hero image
+  (`client/src/assets/hero-cars.webp`).
 - `server/src/` — server actions (`actions.ts`) and database schema
   (`schema.ts`, Drizzle ORM / SQLite).
-- `drizzle/` — all SQL migrations (0001–0011) and the migration journal.
+- `drizzle/` — all SQL migrations (0001–0013) and the migration journal.
 - `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.base.json`,
-  `space.json`,
-  `DATA-PLAN.md`, and this README.
+  `space.json`, `DATA-PLAN.md`, and this README.
 
 ## What is excluded
 - Live database data (`app.db` and its WAL/SHM files) — no companies,
-  cars, bookings, reviews, sessions or recovery requests.
+  cars, bookings, reviews, sessions, reports or recovery requests.
 - Uploaded media blobs (`blobs/`), build output (`client/dist/`,
   `server/dist/`, `.space-build*/`), `node_modules/`, audit captures,
   harness files, and the shell-owned app icon.
@@ -35,6 +40,19 @@ The app also lives as a Muse Space (TypeScript web artifact).
   booking (name + phone), company-only login, free/paid plans,
   per-car and per-company star ratings from completed bookings,
   duplicate-email rejection, and phone account recovery.
+- Car photo editor (`client/src/ImageEditor.tsx`, all four languages):
+  opens from the add/edit car form when a photo file is chosen and from
+  the company fleet card / edit form for an existing car's photo. Crop
+  ratios, drag/pinch zoom, rotate, flip horizontal,
+  brightness/contrast/saturation, use-without-editing, and remove.
+  Plan image limits and the image-URL option are unchanged.
+- Reporting system: guests can report a company/car; a report never
+  suspends a company by itself — suspension happens only after admin
+  confirmation in the admin panel.
+- Security: platform admin is strictly the Space owner; login and
+  recovery attempts are throttled; image-URL import is https-only,
+  refuses IP-literal hosts on every redirect hop, and streams with a
+  hard byte cap at the plan limit plus a 15-second deadline.
 - Account recovery delivery: no SMS provider is configured. The admin
   issues a one-time code (stored only as a salted hash, 15-minute
   validity, attempt/resend limits) from the admin "Account recovery"

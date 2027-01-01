@@ -2,88 +2,28 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { bytesToBase64, fileToBase64 } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import {
-  BadgeCheck,
-  Banknote,
-  Building2,
-  CalendarCheck,
-  CalendarDays,
-  Car,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  ClipboardList,
-  Clock,
-  Crown,
-  Eye,
-  EyeOff,
-  FileText,
-  Cog,
-  Fuel,
-  Gauge,
-  Globe,
-  Home,
-  Hotel, LayoutDashboard,
-  Lock,
-  LogIn,
-  LogOut,
-  Luggage,
-  MapPin,
-  MessageCircle,
-  Minus,
-  Pencil,
-  Phone,
-  Plane,
-  Plus,
-  Search,
-  ShieldCheck,
-  Snowflake,
-  Star,
-  Store,
-  Trash2,
-  Truck,
-  UserPlus,
-  Video,
-  Users,
-  Wallet,
-  X,
-  XCircle
-} from "lucide-react";
+import { BadgeCheck, Banknote, Building2, CalendarCheck, CalendarDays, Car, Check, CheckCircle2, ChevronRight, ClipboardList, Clock, Crop, Crown, Eye, EyeOff, FileText, Cog, Fuel, Gauge, Globe, Home, Hotel, LayoutDashboard, Lock, LogIn, LogOut, Luggage, MapPin, MessageCircle, Minus, Pencil, Phone, Plane, Plus, Search, ShieldCheck, Snowflake, Star, Store, Trash2, Truck, UserPlus, Video, Users, Wallet, X, XCircle } from "lucide-react";
 import type { Actions } from "../../server/src/actions";
 import heroCars from "./assets/hero-cars.webp";
 import { InstallBanner } from "./install";
 import { api, type ApiResponse } from "./api";
-import {
-  countryName,
-  currencyCodes,
-  currencyName,
-  defaultCurrencyForCountry,
-  detectLang,
-  dialCodeForCountry,
-  getLang,
-  isRtl,
-  LANGS,
-  locale,
-  money,
-  num,
-  setLang as setCurrentLang,
-  sortedCountries,
-  t,
-  translateServerError,
-  type Lang,
-} from "./i18n";
+import { AdminView } from "./admin/AdminView";
+import { ImageEditor } from "./ImageEditor";
+import { countryName, currencyCodes, currencyName, defaultCurrencyForCountry, detectLang, dialCodeForCountry, getLang, isRtl, LANGS, locale, money, num, setLang as setCurrentLang, sortedCountries, t, translateServerError, type Lang } from "./i18n";
 
-const FIELDS = actionFields<typeof Actions>();
+export const FIELDS = actionFields<typeof Actions>();
 
-type State = ApiResponse<typeof api, "getState">;
-type CarT = State["cars"][number];
+export type State = ApiResponse<typeof api, "getState">;
+export type CarT = State["cars"][number];
 type CompanyT = State["companies"][number];
-type AdminCompanyT = State["adminCompanies"][number];
-type BookingT = State["adminBookings"][number];
+export type AdminCompanyT = State["adminCompanies"][number];
+export type BookingT = State["adminBookings"][number];
 type ReviewT = State["reviews"][number];
 type Dashboard = ApiResponse<typeof api, "companyDashboard">;
 
 type PickupType = "airport" | "city" | "hotel" | "delivery";
+// The bundle splits admin into a separate app; here it stays a tab for the
+// platform admin (owner) so no existing feature is lost in this Space.
 type Tab = "home" | "companies" | "company" | "admin";
 
 const CATEGORIES: Record<string, string> = {
@@ -112,7 +52,7 @@ const BOOKING_STATUS: Record<string, { label: string; cls: string }> = {
   cancelled: { label: "ملغي", cls: "bg-red-100 text-red-700" },
   completed: { label: "مكتمل", cls: "bg-blue-100 text-blue-800" },
 };
-const COMPANY_STATUS: Record<string, { label: string; cls: string }> = {
+export const COMPANY_STATUS: Record<string, { label: string; cls: string }> = {
   pending: { label: "بانتظار الموافقة", cls: "bg-amber-100 text-amber-800" },
   approved: { label: "معتمدة", cls: "bg-green-100 text-green-800" },
   rejected: { label: "مرفوضة", cls: "bg-red-100 text-red-700" },
@@ -129,7 +69,7 @@ function fmtDate(dateStr: string): string {
     year: "numeric",
   }).format(d);
 }
-function fmtDateTime(iso: string): string {
+export function fmtDateTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat(locale(), {
@@ -154,14 +94,14 @@ function daysBetween(from: string, to: string): number {
   );
   return Number.isFinite(diff) ? diff : 0;
 }
-function waLink(phone: string, text?: string): string {
+export function waLink(phone: string, text?: string): string {
   // Numbers are stored internationally (+<calling code><number>); wa.me
   // wants the digits only, with no country assumed.
   let digits = phone.replace(/\D/g, "");
   if (digits.startsWith("00")) digits = digits.slice(2);
   return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ""}`;
 }
-function errMsg(e: unknown): string {
+export function errMsg(e: unknown): string {
   return e instanceof Error
     ? translateServerError(e.message)
     : t("حدث خطأ، حاول مرة أخرى");
@@ -204,6 +144,14 @@ async function processImage(file: File, maxDimension: number, maxBytes: number):
   throw new Error(t("تعذر تصغير الصورة إلى حد باقتك، جرّب صورة أخرى"));
 }
 
+
+/** Load a car's current photo back as a File so it can be re-edited. */
+async function imageUrlToFile(url: string): Promise<File> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(t("تعذر جلب صورة السيارة الحالية، جرّب من نموذج تعديل السيارة"));
+  const blob = await res.blob();
+  return new File([blob], "car.jpg", { type: blob.type || "image/jpeg" });
+}
 
 /** Read a video file's duration and capture a poster frame, in the browser. */
 function videoMeta(file: File): Promise<{ duration: number; poster: File | null }> {
@@ -249,17 +197,17 @@ function videoMeta(file: File): Promise<{ duration: number; poster: File | null 
   });
 }
 
-const inputCls =
+export const inputCls =
   "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base text-[var(--text)] outline-none focus:border-[var(--accent)]";
 const labelCls = "mb-1 block text-sm font-bold text-[var(--text)]";
-const primaryBtn =
+export const primaryBtn =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-base font-extrabold text-[var(--on-accent)] disabled:opacity-50";
-const navyBtn =
+export const navyBtn =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--navy)] px-5 py-3 text-base font-extrabold text-[var(--on-navy)] disabled:opacity-50";
-const ghostBtn =
+export const ghostBtn =
   "inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-bold text-[var(--text)] disabled:opacity-50";
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
       <span className={labelCls}>{label}</span>
@@ -269,7 +217,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** "City · Country" in the current language; either part may be empty. */
-function locationLabel(city: string, country: string): string {
+export function locationLabel(city: string, country: string): string {
   return [city, country ? countryName(country) : ""].filter(Boolean).join(" · ");
 }
 
@@ -327,7 +275,7 @@ function CountrySelect({
   );
 }
 
-function CurrencySelect({
+export function CurrencySelect({
   value,
   onChange,
   ariaLabel,
@@ -399,7 +347,7 @@ function CityField({
  * International phone: a calling-code selector (by country) plus the local
  * number. The stored value is always +<calling code><number>.
  */
-function PhoneField({
+export function PhoneField({
   label,
   value,
   onChange,
@@ -481,7 +429,7 @@ function PhoneField({
   );
 }
 
-function Notice({ kind, children }: { kind: "error" | "success" | "info"; children: ReactNode }) {
+export function Notice({ kind, children }: { kind: "error" | "success" | "info"; children: ReactNode }) {
   const cls =
     kind === "error"
       ? "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/60 dark:text-red-200 dark:border-red-800"
@@ -495,7 +443,7 @@ function Notice({ kind, children }: { kind: "error" | "success" | "info"; childr
   );
 }
 
-function Badge({ children, tone = "dim" }: { children: ReactNode; tone?: "dim" | "green" | "amber" | "red" }) {
+export function Badge({ children, tone = "dim" }: { children: ReactNode; tone?: "dim" | "green" | "amber" | "red" }) {
   const cls =
     tone === "green"
       ? "bg-green-100 text-green-800"
@@ -559,7 +507,7 @@ function PasswordField({
   );
 }
 
-function PlanBadge({ plan }: { plan: "free" | "paid" }) {
+export function PlanBadge({ plan }: { plan: "free" | "paid" }) {
   return plan === "paid" ? (
     <Badge tone="amber">
       <Crown size={14} /> {" "}{t("الباقة المدفوعة")}{" "}</Badge>
@@ -578,6 +526,30 @@ function CarSpecs({ car }: { car: CarT }) {
       {car.ac && <Spec icon={<Snowflake size={16} />} text={t("مكيف")} />}
       {car.year && <Spec icon={<CalendarDays size={16} />} text={String(car.year)} />}
     </div>
+  );
+}
+
+function CarDetails({ car }: { car: CarT }) {
+  const items = [
+    { icon: <Users size={22} />, label: "عدد المقاعد", value: String(car.seats) },
+    { icon: <Cog size={22} />, label: "ناقل الحركة", value: t(car.transmission === "automatic" ? "أوتوماتيك" : "يدوي") },
+    { icon: <Fuel size={22} />, label: "الوقود", value: t(FUELS[car.fuel] ?? car.fuel) },
+    { icon: <Luggage size={22} />, label: "الحقائب", value: String(car.bags) },
+    { icon: <Snowflake size={22} />, label: "المكيف", value: t(car.ac ? "متوفر" : "غير متوفر") },
+    { icon: <CalendarDays size={22} />, label: "سنة الصنع", value: car.year ? String(car.year) : "—" },
+  ];
+  return (
+    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {items.map((item) => (
+        <div key={item.label} className="flex items-center gap-2.5 rounded-2xl border border-[var(--border)] p-3 text-[var(--text)]">
+          {item.icon}
+          <div>
+            <dt className="text-xs font-bold text-[var(--dim)]">{t(item.label)}</dt>
+            <dd className="text-base font-extrabold">{item.value}</dd>
+          </div>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -648,7 +620,7 @@ interface Session {
 
 type Settings = State["settings"];
 
-const MAJOR_CURRENCIES = [
+export const MAJOR_CURRENCIES = [
   "DZD", "USD", "EUR", "GBP", "MAD", "TND", "SAR", "AED", "EGP", "TRY",
   "KWD", "QAR", "CAD", "CHF", "CNY", "JPY", "INR", "PKR", "NGN", "ZAR", "BRL",
 ];
@@ -720,7 +692,7 @@ function DisplayCurrencySelect({
 }
 
 /** Five-star display; filled stars follow the (rounded) value. */
-function Stars({ value, size = 16 }: { value: number; size?: number }) {
+export function Stars({ value, size = 16 }: { value: number; size?: number }) {
   return (
     <span
       className="inline-flex items-center gap-0.5 text-[var(--accent)]"
@@ -988,6 +960,80 @@ function CompanyReviews({ reviews }: { reviews: ReviewT[] }) {
   );
 }
 
+const REPORT_REASONS = [
+  ["theft", "سرقة أو احتيال مالي"],
+  ["mismatch", "سيارة مختلفة عن الوصف"],
+  ["no_response", "شركة لا ترد"],
+  ["price", "سعر مختلف عن المعلن"],
+  ["other", "أخرى"],
+] as const;
+
+export function reasonLabel(reason: string): string {
+  return t(REPORT_REASONS.find(([v]) => v === reason)?.[1] ?? "أخرى");
+}
+
+function ReportButton({ companyId, carId, booking }: { companyId: number; carId?: number; booking?: number }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState({ name: "", phone: "", reason: "other", policeRef: "", details: "", bookingId: booking ? String(booking) : "" });
+  const send = useMutation({
+    mutationFn: () =>
+      api.submitReport({
+        companyId,
+        carId,
+        bookingId: Number(form.bookingId) || undefined,
+        name: form.name,
+        phone: form.phone,
+        reason: form.reason as (typeof REPORT_REASONS)[number][0],
+        details: form.details,
+        policeRef: form.reason === "theft" ? form.policeRef : "",
+      }),
+    onError: (e) => setError(errMsg(e)),
+  });
+  const field = (key: keyof typeof form) => ({
+    className: inputCls,
+    value: form[key],
+    onChange: (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value }),
+  });
+  if (send.isSuccess) return <Notice kind="success">{t("وصل بلاغك إلى الإدارة")}</Notice>;
+  if (!open) {
+    return (
+      <button type="button" className="text-sm underline opacity-70" onClick={() => setOpen(true)}>
+        {t("إبلاغ")}
+      </button>
+    );
+  }
+  return (
+    <form
+      className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError("");
+        send.mutate();
+      }}
+    >
+      <Field label={t("الاسم")}><input required minLength={2} maxLength={100} aria-label={t("الاسم")} {...field("name")} /></Field>
+      <Field label={t("رقم الهاتف")}><input required type="tel" dir="ltr" maxLength={30} aria-label={t("رقم الهاتف")} {...field("phone")} /></Field>
+      <Field label={t("سبب البلاغ")}>
+        <select aria-label={t("سبب البلاغ")} {...field("reason")}>
+          {REPORT_REASONS.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+        </select>
+      </Field>
+      {form.reason === "theft" && (
+        <>
+          <Notice kind="info">{t("قدّم بلاغاً لدى الشرطة أولاً. لا تُعلَّق الشركة فوراً إلا بذكر رقم المحضر، وبدونه يصل بلاغك للإدارة فقط.")}</Notice>
+          <Field label={t("رقم محضر الشرطة واسم المركز")}><input maxLength={100} aria-label={t("رقم محضر الشرطة واسم المركز")} {...field("policeRef")} /></Field>
+        </>
+      )}
+      <Field label={t("تفاصيل المشكلة")}><textarea required minLength={10} maxLength={1000} aria-label={t("تفاصيل المشكلة")} {...field("details")} /></Field>
+      <Field label={t("رقم الحجز (اختياري)")}><input inputMode="numeric" aria-label={t("رقم الحجز (اختياري)")} {...field("bookingId")} /></Field>
+      {error && <Notice kind="error">{error}</Notice>}
+      <button type="submit" className={`${primaryBtn} w-full`} disabled={send.isPending}>{t("إرسال البلاغ")}</button>
+      <button type="button" className={`${ghostBtn} w-full`} onClick={() => setOpen(false)}>{t("إلغاء")}</button>
+    </form>
+  );
+}
+
 function CarCard({
   car,
   company,
@@ -1005,12 +1051,11 @@ function CarCard({
 }) {
   const dailyConverted = converted(car.dailyPrice, car.companyCurrency, displayCurrency, rates);
   const totalConverted = converted(car.dailyPrice * days, car.companyCurrency, displayCurrency, rates);
-  const depositConverted =
-    company && company.depositAmount > 0
-      ? converted(company.depositAmount, company.currency, displayCurrency, rates)
-      : null;
   return (
-    <article className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-sm">
+    <article
+      className="cursor-pointer overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-sm"
+      onClick={car.available ? onOpen : undefined}
+    >
       <div className="relative">
         {car.image ? (
           <img src={car.image} alt={car.name} className="h-48 w-full object-cover" />
@@ -1065,51 +1110,6 @@ function CarCard({
             )}
           </div>
         </div>
-        <CarSpecs car={car} />
-        <div className="flex flex-wrap gap-2">
-          {car.insuranceIncluded ? (
-            <Badge tone="green">
-              <ShieldCheck size={14} /> {t("تأمين مشمول")}
-            </Badge>
-          ) : (
-            <Badge tone="amber">
-              <ShieldCheck size={14} /> {t("تأمين غير مشمول")}
-            </Badge>
-          )}
-          {car.freeDelivery && (
-            <Badge tone="green">
-              <Truck size={14} /> {t("توصيل مجاني")}
-            </Badge>
-          )}
-          <Badge>
-            <Gauge size={14} />{" "}
-            {company && company.includedKmPerDay > 0
-              ? `${num(company.includedKmPerDay)} ${t("كم/يوم مشمولة")}`
-              : company?.termsCompleted
-                ? t("كيلومترات غير محدودة")
-                : t("الكيلومترات المشمولة: اسأل الشركة")}
-          </Badge>
-          <Badge>
-            <Wallet size={14} />{" "}
-            {company && company.depositAmount > 0
-              ? `${t("الوديعة:")} ${money(company.depositAmount, company.currency)}${depositConverted ? ` (${depositConverted})` : ""}`
-              : company?.termsCompleted
-                ? t("بدون وديعة")
-                : t("الوديعة: اسأل الشركة")}
-          </Badge>
-        </div>
-        <div className="space-y-1 text-sm font-semibold leading-6 text-[var(--dim)]">
-          {company?.insuranceNote && (
-            <p>
-              <span className="font-extrabold text-[var(--text)]">{t("التأمين:")}</span>{" "}
-              {company.insuranceNote}
-            </p>
-          )}
-          <p>
-            <span className="font-extrabold text-[var(--text)]">{t("سياسة الإلغاء:")}</span>{" "}
-            {company?.cancellationPolicy || t("اسأل الشركة قبل تأكيد الحجز")}
-          </p>
-        </div>
         <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
           <div className="text-sm font-bold text-[var(--dim)]">
             {t("الإجمالي لـ")}{days} {days === 1 ? t("يوم") : t("أيام")}:{" "}
@@ -1124,34 +1124,12 @@ function CarCard({
             {car.available ? t("احجز الآن") : t("غير متاحة")}
           </button>
         </div>
-        {/* Trust strip under the card: this car's completed bookings + the company's own rating, labeled separately from the car's. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl bg-[var(--surface-alt)] px-3 py-2.5 text-sm font-bold text-[var(--dim)]">
-          {car.completedBookings > 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-[var(--green)]">
-              <CheckCircle2 size={16} />
-              {t("{0} حجز مكتمل لهذه السيارة", car.completedBookings)}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5">
-              <Car size={16} /> {t("جديدة على المنصة")}
-            </span>
-          )}
-          {company && company.completedBookings > 0 && (
-            <span className="inline-flex items-center gap-1.5">
-              <Store size={16} />
-              {t("{0} حجز مكتمل للشركة", company.completedBookings)}
-            </span>
-          )}
-          {(car.ratingCount > 0 || (company?.ratingCount ?? 0) > 0) && (
-            <RatingSummary rating={company} label={t("تقييم الشركة:")} />
-          )}
-        </div>
       </div>
     </article>
   );
 }
 
-function BookingCard({
+export function BookingCard({
   booking,
   canManage,
   busy,
@@ -1337,8 +1315,12 @@ function CarForm({
   const [cancellation, setCancellation] = useState(company.cancellationPolicy);
   const [insuranceNote, setInsuranceNote] = useState(company.insuranceNote);
   const [file, setFile] = useState<File | null>(null);
+  const [editorFile, setEditorFile] = useState<File | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
   const [imageUrl, setImageUrl] = useState("");
   const [error, setError] = useState("");
+  const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -1363,7 +1345,7 @@ function CarForm({
         description: description.trim(),
         imageUrl: file ? "" : imageUrl.trim(),
         image: image ? { dataBase64: image.dataBase64, mimeType: image.mimeType } : null,
-        removeImage: false,
+        removeImage: removeImage && !file,
       };
       const auth = {
         companyPhone: creds?.phone ?? "",
@@ -1405,15 +1387,47 @@ function CarForm({
   const checkCls = "flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-bold text-[var(--text)]";
 
   return (
+    <>
     <form onSubmit={submit} className="space-y-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm">
       <h3 className="text-lg font-extrabold text-[var(--text)]">
         {initial ? t("تعديل {0}", initial.name) : t("إضافة سيارة جديدة")}
       </h3>
-      {initial?.image && !file && (
-        <img src={initial.image} alt={initial.name} className="h-40 w-full rounded-2xl object-cover" />
+      {initial?.image && !file && !removeImage && (
+        <div className="space-y-2">
+          <img src={initial.image} alt={initial.name} className="h-40 w-full rounded-2xl object-cover" />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={ghostBtn}
+              onClick={() => {
+                imageUrlToFile(initial.image ?? "")
+                  .then(setEditorFile)
+                  .catch((e) => setError(errMsg(e)));
+              }}
+            >
+              <Crop size={16} /> {" "}{t("تعديل الصورة")}{" "}</button>
+            <button type="button" className={ghostBtn} onClick={() => setRemoveImage(true)}>
+              <Trash2 size={16} /> {" "}{t("إزالة الصورة")}{" "}</button>
+          </div>
+        </div>
+      )}
+      {removeImage && !file && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--surface-alt)] p-3">
+          <span className="text-sm font-bold text-[var(--text)]">{t("ستُحذف الصورة الحالية عند الحفظ")}</span>
+          <button type="button" className={ghostBtn} onClick={() => setRemoveImage(false)}>
+            {t("تراجع")}{" "}</button>
+        </div>
       )}
       {file && (
-        <img src={URL.createObjectURL(file)} alt={t("معاينة صورة السيارة")} className="h-40 w-full rounded-2xl object-cover" />
+        <div className="space-y-2">
+          <img src={previewUrl} alt={t("معاينة صورة السيارة")} className="h-40 w-full rounded-2xl object-cover" />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={ghostBtn} onClick={() => setEditorFile(file)}>
+              <Crop size={16} /> {" "}{t("تعديل الصورة")}{" "}</button>
+            <button type="button" className={ghostBtn} onClick={() => setFile(null)}>
+              <Trash2 size={16} /> {" "}{t("إزالة الصورة")}{" "}</button>
+          </div>
+        </div>
       )}
       <Field label={t("اسم السيارة *")}>
         <input {...FIELDS.addCar.car.name} aria-label={t("اسم السيارة")} className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("مثال: هيونداي أكسنت")} />
@@ -1476,7 +1490,11 @@ function CarForm({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             className={inputCls}
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              const picked = e.target.files?.[0] ?? null;
+              e.target.value = "";
+              if (picked) setEditorFile(picked);
+            }}
           />
         </Field>
       </div>
@@ -1535,6 +1553,20 @@ function CarForm({
           {t("إلغاء")}{" "}</button>
       </div>
     </form>
+    {editorFile && (
+      <ImageEditor
+        file={editorFile}
+        onApply={(edited) => { setFile(edited); setRemoveImage(false); setEditorFile(null); }}
+        onUseOriginal={() => { setFile(editorFile); setRemoveImage(false); setEditorFile(null); }}
+        onRemove={() => {
+          if (initial?.image && !file) setRemoveImage(true);
+          setFile(null);
+          setEditorFile(null);
+        }}
+        onClose={() => setEditorFile(null)}
+      />
+    )}
+    </>
   );
 }
 
@@ -2587,28 +2619,43 @@ function CarDetail({
               )}
             </div>
           </div>
-          <CarSpecs car={car} />
+          <CarDetails car={car} />
           {car.description && (
             <p className="text-base font-medium leading-8 text-[var(--dim)]">{car.description}</p>
           )}
-          <div className="flex flex-wrap gap-2">
-            {car.insuranceIncluded && (
-              <Badge tone="green"><ShieldCheck size={14} /> {" "}{t("تأمين مشمول")}</Badge>
-            )}
-            {car.freeDelivery && (
-              <Badge tone="green"><Truck size={14} /> {" "}{t("توصيل مجاني")}</Badge>
-            )}
-            {company && company.includedKmPerDay > 0 ? (
-              <Badge><Gauge size={14} /> {company.includedKmPerDay} {" "}{t("كم مشمولة يومياً")}</Badge>
-            ) : company?.termsCompleted ? (
-              <Badge><Gauge size={14} /> {t("كيلومترات غير محدودة")}</Badge>
-            ) : null}
-            {company && company.depositAmount > 0 ? (
-              <Badge><Wallet size={14} /> {" "}{t("ضمان")}{" "}{money(company.depositAmount, company.currency)}</Badge>
-            ) : company?.termsCompleted ? (
-              <Badge><Wallet size={14} /> {t("بدون وديعة")}</Badge>
-            ) : null}
-          </div>
+          <ReportButton key={car.id} companyId={car.companyId} carId={car.id} />
+        <div className="flex flex-wrap gap-2">
+          {car.insuranceIncluded ? (
+            <Badge tone="green">
+              <ShieldCheck size={14} /> {t("تأمين مشمول")}
+            </Badge>
+          ) : (
+            <Badge tone="amber">
+              <ShieldCheck size={14} /> {t("تأمين غير مشمول")}
+            </Badge>
+          )}
+          {car.freeDelivery && (
+            <Badge tone="green">
+              <Truck size={14} /> {t("توصيل مجاني")}
+            </Badge>
+          )}
+          <Badge>
+            <Gauge size={14} />{" "}
+            {company && company.includedKmPerDay > 0
+              ? `${num(company.includedKmPerDay)} ${t("كم/يوم مشمولة")}`
+              : company?.termsCompleted
+                ? t("كيلومترات غير محدودة")
+                : t("الكيلومترات المشمولة: اسأل الشركة")}
+          </Badge>
+          <Badge>
+            <Wallet size={14} />{" "}
+            {company && company.depositAmount > 0
+              ? `${t("الوديعة:")} ${money(company.depositAmount, company.currency)}${converted(company.depositAmount, company.currency, displayCurrency, state.settings.exchangeRates) ? ` (${converted(company.depositAmount, company.currency, displayCurrency, state.settings.exchangeRates)})` : ""}`
+              : company?.termsCompleted
+                ? t("بدون وديعة")
+                : t("الوديعة: اسأل الشركة")}
+          </Badge>
+        </div>
           {company && (
             <div className="space-y-2 rounded-2xl bg-[var(--surface-alt)] p-4">
               <h2 className="flex flex-wrap items-center gap-2 text-base font-extrabold text-[var(--text)]">
@@ -2637,11 +2684,9 @@ function CarDetail({
                   {t("التأمين:")}{" "}{company.insuranceNote}
                 </p>
               )}
-              {company.cancellationPolicy && (
-                <p className="text-sm font-semibold leading-6 text-[var(--dim)]">
-                  {t("سياسة الإلغاء:")}{" "}{company.cancellationPolicy}
-                </p>
-              )}
+              <p className="text-sm font-semibold leading-6 text-[var(--dim)]">
+                {t("سياسة الإلغاء:")}{" "}{company.cancellationPolicy || t("اسأل الشركة قبل تأكيد الحجز")}
+              </p>
               <div className="flex flex-wrap gap-2 pt-1">
                 <a className={ghostBtn} href={`tel:${company.phone}`} aria-label={t("الاتصال بـ{0}", company.name)}>
                   <Phone size={16} /> {company.phone}
@@ -2666,6 +2711,7 @@ function CarDetail({
             <Star size={22} className="text-[var(--accent)]" />
             {t("تقييمات {0}", company.name)}
           </h2>
+          <ReportButton key={company.id} companyId={company.id} />
           <CompanyReviews
             reviews={state.reviews.filter((r) => r.companyId === company.id)}
           />
@@ -2929,6 +2975,7 @@ function Confirmation({
               <Phone size={16} /> {" "}{t("اتصال بالشركة")}{" "}</a>
           </>
         )}
+        <ReportButton companyId={booking.companyId} carId={booking.carId} booking={booking.id} />
         <button type="button" className={navyBtn} onClick={onHome}>
           <Home size={18} /> {" "}{t("تصفح سيارات أخرى")}{" "}</button>
       </div>
@@ -3705,6 +3752,9 @@ function CompanyDashboardView({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [deleteCarId, setDeleteCarId] = useState<number | null>(null);
+  const [photoCar, setPhotoCar] = useState<CarT | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [removePhotoId, setRemovePhotoId] = useState<number | null>(null);
   const [showSubscribe, setShowSubscribe] = useState(false);
   const subscribeRef = useRef<HTMLDivElement>(null);
   const openSubscribe = () => {
@@ -3749,6 +3799,56 @@ function CompanyDashboardView({
     mutationFn: (carId: number) =>
       api.deleteCar({ companyPhone: creds.phone, companyPassword: creds.password, sessionToken: creds.token, carId }),
     onSuccess: () => { invalidate(); setDeleteCarId(null); setNotice(t("حُذفت السيارة")); },
+    onError: (e) => setError(errMsg(e)),
+  });
+
+  // Save an edited photo (or its removal) for an existing car, keeping
+  // every other car field exactly as it is.
+  const saveCarPhoto = useMutation({
+    mutationFn: async (args: { car: CarT; file: File | null; remove: boolean }) => {
+      const plan = dash.data?.company.plan ?? "free";
+      const processed = args.file
+        ? await processImage(
+            args.file,
+            plan === "paid" ? settings.paidImageMaxDimension : settings.freeImageMaxDimension,
+            plan === "paid" ? settings.paidImageMaxBytes : settings.freeImageMaxBytes,
+          )
+        : null;
+      const image = processed ? await fileToBase64(processed) : null;
+      const c = args.car;
+      return api.updateCar({
+        companyPhone: creds.phone,
+        companyPassword: creds.password,
+        sessionToken: creds.token,
+        carId: c.id,
+        car: {
+          city: c.city,
+          name: c.name,
+          category: c.category,
+          dailyPrice: c.dailyPrice,
+          year: c.year,
+          transmission: c.transmission,
+          seats: c.seats,
+          bags: c.bags,
+          fuel: c.fuel,
+          ac: c.ac,
+          insuranceIncluded: c.insuranceIncluded,
+          freeDelivery: c.freeDelivery,
+          available: c.available,
+          description: c.description,
+          imageUrl: "",
+          image: image ? { dataBase64: image.dataBase64, mimeType: image.mimeType } : null,
+          removeImage: args.remove,
+        },
+      });
+    },
+    onSuccess: (_data, args) => {
+      invalidate();
+      setPhotoCar(null);
+      setPhotoFile(null);
+      setRemovePhotoId(null);
+      setNotice(args.remove ? t("حُذفت صورة السيارة") : t("حُفظت صورة السيارة"));
+    },
     onError: (e) => setError(errMsg(e)),
   });
 
@@ -3970,6 +4070,37 @@ function CompanyDashboardView({
                     <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-3">
                       <button type="button" className={ghostBtn} onClick={() => setEditingCar(car)}>
                         <Pencil size={16} /> {" "}{t("تعديل")}{" "}</button>
+                      {car.image && (
+                        <>
+                          <button
+                            type="button"
+                            className={ghostBtn}
+                            disabled={saveCarPhoto.isPending}
+                            onClick={() => {
+                              imageUrlToFile(car.image ?? "")
+                                .then((f) => { setPhotoCar(car); setPhotoFile(f); })
+                                .catch((e) => setError(errMsg(e)));
+                            }}
+                          >
+                            <Crop size={16} /> {" "}{t("تعديل الصورة")}{" "}</button>
+                          {removePhotoId === car.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-2 rounded-xl bg-[var(--red)] px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
+                                disabled={saveCarPhoto.isPending}
+                                onClick={() => saveCarPhoto.mutate({ car, file: null, remove: true })}
+                              >
+                                {t("تأكيد إزالة الصورة")}{" "}</button>
+                              <button type="button" className={ghostBtn} onClick={() => setRemovePhotoId(null)}>
+                                {t("تراجع")}{" "}</button>
+                            </>
+                          ) : (
+                            <button type="button" className={ghostBtn} disabled={saveCarPhoto.isPending} onClick={() => setRemovePhotoId(car.id)}>
+                              <Trash2 size={16} /> {" "}{t("إزالة الصورة")}{" "}</button>
+                          )}
+                        </>
+                      )}
                       {deleteCarId === car.id ? (
                         <>
                           <button
@@ -4026,6 +4157,16 @@ function CompanyDashboardView({
           creds={creds}
           citySuggestions={citySuggestions}
           onSaved={() => { invalidate(); setNotice(t("حُفظ ملف الشركة")); }}
+        />
+      )}
+
+      {photoCar && photoFile && (
+        <ImageEditor
+          file={photoFile}
+          onApply={(edited) => saveCarPhoto.mutate({ car: photoCar, file: edited, remove: false })}
+          onUseOriginal={() => { setPhotoCar(null); setPhotoFile(null); }}
+          onRemove={() => saveCarPhoto.mutate({ car: photoCar, file: null, remove: true })}
+          onClose={() => { setPhotoCar(null); setPhotoFile(null); }}
         />
       )}
     </div>
@@ -4188,712 +4329,6 @@ function CompanyProfileForm({
   );
 }
 
-function AdminView({ state }: { state: State }) {
-  const queryClient = useQueryClient();
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [deleteCompanyId, setDeleteCompanyId] = useState<number | null>(null);
-  const [section, setSection] = useState<"companies" | "bookings" | "cars" | "reviews" | "recoveries" | "settings">("companies");
-  const [issuedCodes, setIssuedCodes] = useState<Record<number, { code: string; expiresAt: string }>>({});
-
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["state"] });
-
-  const companyAction = useMutation({
-    mutationFn: (args: { companyId: number; action: "approve" | "reject" | "suspend" | "extend" | "expire" }) =>
-      api.adminSetCompanyStatus(args),
-    onSuccess: () => { invalidate(); setNotice(t("تم تحديث حالة الشركة")); },
-    onError: (e) => setError(errMsg(e)),
-  });
-  const deleteCompany = useMutation({
-    mutationFn: (companyId: number) => api.adminDeleteCompany({ companyId }),
-    onSuccess: () => { invalidate(); setDeleteCompanyId(null); setNotice(t("حُذفت الشركة وسياراتها وحجوزاتها")); },
-    onError: (e) => setError(errMsg(e)),
-  });
-  const bookingAction = useMutation({
-    mutationFn: async (args: { bookingId: number; status?: BookingT["status"]; del?: boolean }) => {
-      if (args.del) {
-        return api.deleteBooking({ companyPhone: "", companyPassword: "", bookingId: args.bookingId });
-      }
-      return api.updateBookingStatus({
-        companyPhone: "",
-        companyPassword: "",
-        bookingId: args.bookingId,
-        status: args.status ?? "pending",
-      });
-    },
-    onSuccess: () => { invalidate(); setNotice(t("تم تحديث الحجز")); },
-    onError: (e) => setError(errMsg(e)),
-  });
-  const deleteCar = useMutation({
-    mutationFn: (car: CarT) =>
-      api.deleteCar({ companyPhone: "", companyPassword: "", companyId: car.companyId, carId: car.id }),
-    onSuccess: () => { invalidate(); setNotice(t("حُذفت السيارة")); },
-    onError: (e) => setError(errMsg(e)),
-  });
-  const issueRecovery = useMutation({
-    mutationFn: (recoveryId: number) => api.adminIssueRecoveryCode({ recoveryId }),
-    onSuccess: (res, recoveryId) => {
-      setIssuedCodes((prev) => ({
-        ...prev,
-        [recoveryId]: { code: res.code, expiresAt: res.expiresAt },
-      }));
-      invalidate();
-      setNotice(t("أُصدر رمز الاستعادة — أرسله الآن عبر واتساب، صلاحيته 15 دقيقة."));
-    },
-    onError: (e) => setError(errMsg(e)),
-  });
-  const dismissRecovery = useMutation({
-    mutationFn: (recoveryId: number) => api.adminDismissRecovery({ recoveryId }),
-    onSuccess: () => { invalidate(); setNotice(t("أُلغي طلب الاستعادة")); },
-    onError: (e) => setError(errMsg(e)),
-  });
-  const moderateReview = useMutation({
-    mutationFn: (args: { reviewId: number; action: "hide" | "show" | "delete" }) =>
-      api.adminModerateReview(args),
-    onSuccess: () => { invalidate(); setNotice(t("تم تحديث التقييم")); },
-    onError: (e) => setError(errMsg(e)),
-  });
-
-  const pending = state.adminCompanies.filter((c) => c.status === "pending");
-  const approved = state.adminCompanies.filter((c) => c.status === "approved");
-  const pendingBookings = state.adminBookings.filter((b) => b.status === "pending").length;
-  const revenueByCurrency = new Map<string, number>();
-  for (const b of state.adminBookings) {
-    if (b.status === "confirmed" || b.status === "completed") {
-      revenueByCurrency.set(b.currency, (revenueByCurrency.get(b.currency) ?? 0) + b.total);
-    }
-  }
-  const revenueLabel =
-    revenueByCurrency.size === 0
-      ? money(0, state.settings.subscriptionCurrency)
-      : Array.from(revenueByCurrency.entries())
-          .map(([currency, total]) => money(total, currency))
-          .join(" · ");
-
-  const renderCompany = (c: AdminCompanyT) => {
-              const st = COMPANY_STATUS[c.status] ?? COMPANY_STATUS.pending!;
-              const expired =
-                c.status === "approved" &&
-                c.subscriptionExpiresAt !== null &&
-                new Date(c.subscriptionExpiresAt).getTime() < Date.now();
-              return (
-                <article key={c.id} className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-lg font-extrabold text-[var(--text)]">{c.name}</h2>
-                      <p className="text-sm font-semibold text-[var(--dim)]">
-                        {c.ownerName} · {locationLabel(c.city, c.country)} {" "}{t("· سجلت")}{" "}{fmtDateTime(c.createdAt)}
-                      </p>
-                    </div>
-                    <div className="flex flex-col items-end gap-1.5">
-                      <span className={`rounded-full px-3 py-1 text-xs font-extrabold ${expired ? "bg-red-100 text-red-700" : st.cls}`}>
-                        {expired ? t("اشتراك مدفوع منتهٍ (مجاني الآن)") : t(st.label)}
-                      </span>
-                      <PlanBadge plan={c.plan} />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm font-semibold text-[var(--dim)]">
-                    <span>{t("الهاتف:")}{" "}{c.phone}</span>
-                    <span>{t("السيارات:")}{" "}{c.publishedCarCount} {" "}{t("منشورة /")}{" "}{c.carCount} {" "}{t("كلها")}</span>
-                    <span>{t("حجوزات مكتملة:")}{" "}{c.completedBookings}</span>
-                    <span>
-                      {t("الاشتراك حتى:")}{" "}
-                      {c.subscriptionExpiresAt ? fmtDateTime(c.subscriptionExpiresAt) : t("غير مفعّل")}
-                    </span>
-                    {c.email && <span>{t("البريد:")}{" "}{c.email}</span>}
-                    <span className={c.paymentReference ? "text-[var(--green)]" : ""}>
-                      {t("مرجع الدفع:")}{" "}{c.paymentReference || t("لم يُدخل بعد")}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <a className={ghostBtn} href={`tel:${c.phone}`} aria-label={t("الاتصال بـ{0}", c.name)}>
-                      <Phone size={16} /> {" "}{t("اتصال")}{" "}</a>
-                    <a
-                      className={ghostBtn}
-                      href={waLink(c.whatsapp || c.phone, t("مرحباً {0}، بخصوص اشتراككم في منصة تأجير السيارات", c.name))}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={t("مراسلة {0} واتساب", c.name)}
-                    >
-                      <MessageCircle size={16} /> {" "}{t("واتساب")}{" "}</a>
-                  </div>
-                  <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-3">
-                    {c.status === "pending" && (
-                      <>
-                        <button
-                          type="button"
-                          className={primaryBtn}
-                          disabled={companyAction.isPending}
-                          onClick={() => companyAction.mutate({ companyId: c.id, action: "approve" })}
-                        >
-                          <CheckCircle2 size={18} /> {" "}{t("اعتماد بالباقة المجانية")}{" "}</button>
-                        <button
-                          type="button"
-                          className={navyBtn}
-                          disabled={companyAction.isPending}
-                          onClick={() => companyAction.mutate({ companyId: c.id, action: "extend" })}
-                        >
-                          <Crown size={18} /> {" "}{t("اعتماد + تفعيل المدفوعة")}{" "}{state.settings.subscriptionDays} {" "}{t("يوماً")}{" "}</button>
-                        <button
-                          type="button"
-                          className={ghostBtn}
-                          disabled={companyAction.isPending}
-                          onClick={() => companyAction.mutate({ companyId: c.id, action: "reject" })}
-                        >
-                          <XCircle size={16} /> {" "}{t("رفض")}{" "}</button>
-                      </>
-                    )}
-                    {c.status === "approved" && (
-                      <>
-                        <button
-                          type="button"
-                          className={primaryBtn}
-                          disabled={companyAction.isPending}
-                          onClick={() => companyAction.mutate({ companyId: c.id, action: "extend" })}
-                        >
-                          <Banknote size={18} />{" "}
-                          {c.plan === "paid"
-                            ? t("تمديد المدفوعة {0} يوماً", state.settings.subscriptionDays)
-                            : t("تفعيل المدفوعة {0} يوماً", state.settings.subscriptionDays)}
-                        </button>
-                        {c.plan === "paid" && (
-                          <button
-                            type="button"
-                            className={ghostBtn}
-                            disabled={companyAction.isPending}
-                            onClick={() => companyAction.mutate({ companyId: c.id, action: "expire" })}
-                          >
-                            {t("إنهاء المدفوعة (رجوع للمجانية)")}{" "}</button>
-                        )}
-                        <button
-                          type="button"
-                          className={ghostBtn}
-                          disabled={companyAction.isPending}
-                          onClick={() => companyAction.mutate({ companyId: c.id, action: "suspend" })}
-                        >
-                          {t("إيقاف")}{" "}</button>
-                      </>
-                    )}
-                    {(c.status === "suspended" || c.status === "rejected") && (
-                      <button
-                        type="button"
-                        className={primaryBtn}
-                        disabled={companyAction.isPending}
-                        onClick={() => companyAction.mutate({ companyId: c.id, action: "approve" })}
-                      >
-                        <CheckCircle2 size={18} /> {" "}{t("إعادة تفعيل بالباقة المجانية")}{" "}</button>
-                    )}
-                    {deleteCompanyId === c.id ? (
-                      <>
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-2 rounded-xl bg-[var(--red)] px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
-                          disabled={deleteCompany.isPending}
-                          onClick={() => deleteCompany.mutate(c.id)}
-                        >
-                          {t("تأكيد حذف الشركة نهائياً")}{" "}</button>
-                        <button type="button" className={ghostBtn} onClick={() => setDeleteCompanyId(null)}>
-                          {t("تراجع")}{" "}</button>
-                      </>
-                    ) : (
-                      <button type="button" className={ghostBtn} onClick={() => setDeleteCompanyId(c.id)}>
-                        <Trash2 size={16} /> {" "}{t("حذف")}{" "}</button>
-                    )}
-                  </div>
-                </article>
-              );
-  };
-
-  return (
-    <div className="mx-auto max-w-5xl space-y-4 px-4 pt-5">
-      <h1 className="flex items-center gap-2 text-2xl font-black text-[var(--text)]">
-        <LayoutDashboard size={26} /> {" "}{t("إدارة المنصة")}{" "}</h1>
-      {error && <Notice kind="error">{error}</Notice>}
-      {notice && <Notice kind="success">{notice}</Notice>}
-      <section
-        aria-label={t("طلبات بانتظار الموافقة")}
-        className={`space-y-3 rounded-3xl border-2 p-4 ${
-          pending.length > 0
-            ? "border-[var(--accent)] bg-amber-50 dark:bg-amber-950/50"
-            : "border-[var(--border)] bg-[var(--surface)]"
-        }`}
-      >
-        <h2 className="flex flex-wrap items-center gap-2 text-xl font-black text-[var(--text)]">
-          <ClipboardList size={24} />
-          {t("طلبات بانتظار الموافقة")}
-          <span
-            aria-label={t("{0} طلب بانتظار الموافقة", pending.length)}
-            className={`rounded-full px-3 py-0.5 text-base font-black ${
-              pending.length > 0
-                ? "bg-[var(--red)] text-white"
-                : "bg-[var(--surface-alt)] text-[var(--dim)]"
-            }`}
-          >
-            {num(pending.length)}
-          </span>
-        </h2>
-        {pending.length === 0 ? (
-          <p className="text-sm font-bold text-[var(--dim)]">
-            {t("لا طلبات شركات بانتظار الموافقة الآن. طلبات الشركات الجديدة ستظهر هنا فور تسجيلها.")}
-          </p>
-        ) : (
-          <>
-            <p className="text-sm font-bold leading-7 text-[var(--dim)]">
-              {t("اعتمد كل شركة بالباقة المجانية، أو تحقق من مرجع الدفع وفعّل باقتها المدفوعة، أو ارفض الطلب.")}
-            </p>
-            {pending.map(renderCompany)}
-          </>
-        )}
-        <p className="border-t border-[var(--border)] pt-3 text-sm font-semibold leading-7 text-[var(--dim)]">
-          {t("الزوار لا يحتاجون حساباً ولا موافقة: يتصفحون ويحجزون كضيوف بالاسم ورقم الهاتف. الموافقة للشركات فقط.")}
-        </p>
-      </section>
-      <div className="grid grid-cols-2 gap-2 text-center md:grid-cols-5">
-        {[
-          [num(state.adminCompanies.length), t("شركة مسجلة")],
-          [num(approved.length), t("شركة معتمدة")],
-          [num(state.adminCars.length), t("سيارة")],
-          [num(pendingBookings), t("طلب حجز جديد")],
-          [revenueLabel, t("قيمة حجوزات مؤكدة")],
-        ].map(([v, l]) => (
-          <div key={l} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <div className="text-xl font-black text-[var(--text)]">{v}</div>
-            <div className="text-xs font-bold text-[var(--dim)]">{l}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 sm:grid-cols-6">
-        {(
-          [
-            ["companies", t("الشركات")],
-            ["bookings", t("الحجوزات")],
-            ["cars", t("السيارات")],
-            ["reviews", t("التقييمات")],
-            ["recoveries", t("استعادة الحساب")],
-            ["settings", t("الإعدادات")],
-          ] as const
-        ).map(([v, l]) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={section === v}
-            onClick={() => setSection(v)}
-            className={`rounded-xl px-1 py-2.5 text-sm font-extrabold ${section === v ? "bg-[var(--navy)] text-[var(--on-navy)]" : "text-[var(--dim)]"}`}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
-
-      {section === "companies" && (
-        <div className="space-y-4">
-          {state.adminCompanies.length === 0 ? (
-            <div className="space-y-3 rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center">
-              <Store size={52} className="mx-auto text-[var(--dim)]" strokeWidth={1.2} />
-              <h2 className="text-lg font-extrabold text-[var(--text)]">{t("لا شركات مسجلة بعد")}</h2>
-              <p className="text-sm font-semibold leading-7 text-[var(--dim)]">
-                {t("شارك رابط المنصة مع شركات الكراء لينشئوا حساب شركة من زر «سجّل شركتك» (مجاني حتى")}{" "}{state.settings.freeCarLimit} {" "}{t("سيارات، أو مدفوع")}{" "}
-                {money(state.settings.subscriptionFee, state.settings.subscriptionCurrency)} / {state.settings.subscriptionDays} {" "}{t("يوماً)، وستظهر طلباتهم هنا للاعتماد وتفعيل الاشتراك بعد التحقق من الدفع.")}{" "}</p>
-            </div>
-          ) : (
-            state.adminCompanies
-              .filter((c) => c.status !== "pending")
-              .map(renderCompany)          )}
-        </div>
-      )}
-
-      {section === "bookings" && (
-        <div className="space-y-4">
-          {state.adminBookings.length === 0 ? (
-            <p className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm font-bold text-[var(--dim)]">
-              {t("لا حجوزات على المنصة بعد.")}{" "}</p>
-          ) : (
-            state.adminBookings.map((b) => (
-              <BookingCard
-                key={b.id}
-                booking={b}
-                canManage
-                busy={bookingAction.isPending}
-                onStatus={(status) => bookingAction.mutate({ bookingId: b.id, status })}
-                onDelete={() => bookingAction.mutate({ bookingId: b.id, del: true })}
-              />
-            ))
-          )}
-        </div>
-      )}
-
-      {section === "cars" && (
-        <div className="space-y-3">
-          {state.adminCars.length === 0 ? (
-            <p className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm font-bold text-[var(--dim)]">
-              {t("لا سيارات على المنصة بعد.")}{" "}</p>
-          ) : (
-            state.adminCars.map((car) => (
-              <article key={car.id} className="flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-sm">
-                {car.image ? (
-                  <img src={car.image} alt={car.name} className="h-16 w-24 shrink-0 rounded-xl object-cover" />
-                ) : (
-                  <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-xl bg-[var(--navy)] text-[var(--accent)]">
-                    <Car size={30} />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-base font-extrabold text-[var(--text)]">{car.name}</h3>
-                  <p className="text-sm font-semibold text-[var(--dim)]">
-                    {car.companyName} · {locationLabel(car.city, car.companyCountry)} · {money(car.dailyPrice, car.companyCurrency)}{t("/يوم ·")}{" "}
-                    {car.available ? t("متاحة") : t("غير متاحة")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className={ghostBtn}
-                  aria-label={t("حذف سيارة {0}", car.name)}
-                  disabled={deleteCar.isPending}
-                  onClick={() => deleteCar.mutate(car)}
-                >
-                  <Trash2 size={16} /> {" "}{t("حذف")}{" "}</button>
-              </article>
-            ))
-          )}
-        </div>
-      )}
-
-      {section === "reviews" && (
-        <div className="space-y-3">
-          {state.adminReviews.length === 0 ? (
-            <p className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm font-bold text-[var(--dim)]">
-              {t("لا تقييمات على المنصة بعد. تظهر هنا تقييمات الزبائن بعد إتمام حجوزاتهم، ويمكنك إخفاء أو حذف أي تقييم مسيء.")}{" "}
-            </p>
-          ) : (
-            state.adminReviews.map((r) => (
-              <article
-                key={r.id}
-                className={`space-y-2 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm ${r.hidden ? "opacity-60" : ""}`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-extrabold text-[var(--text)]">{r.customerName}</span>
-                  <Stars value={r.stars} size={14} />
-                  {r.hidden && <Badge tone="red">{t("مخفي")}</Badge>}
-                  <span className="text-xs font-semibold text-[var(--dim)]">
-                    {r.companyName} · {r.carName} · {t("حجز #{0}", r.bookingId)} ·{" "}
-                    {fmtDateTime(r.createdAt)}
-                  </span>
-                </div>
-                {r.comment && (
-                  <p className="text-sm font-semibold leading-6 text-[var(--dim)]">{r.comment}</p>
-                )}
-                <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-3">
-                  {r.hidden ? (
-                    <button
-                      type="button"
-                      className={ghostBtn}
-                      disabled={moderateReview.isPending}
-                      onClick={() => moderateReview.mutate({ reviewId: r.id, action: "show" })}
-                    >
-                      <Eye size={16} /> {t("إظهار التقييم")}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={ghostBtn}
-                      disabled={moderateReview.isPending}
-                      onClick={() => moderateReview.mutate({ reviewId: r.id, action: "hide" })}
-                    >
-                      <EyeOff size={16} /> {t("إخفاء التقييم")}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={ghostBtn}
-                    disabled={moderateReview.isPending}
-                    onClick={() => moderateReview.mutate({ reviewId: r.id, action: "delete" })}
-                  >
-                    <Trash2 size={16} /> {t("حذف التقييم")}
-                  </button>
-                </div>
-              </article>
-            ))
-          )}
-        </div>
-      )}
-
-      {section === "recoveries" && (
-        <div className="space-y-3">
-          <p className="text-sm font-semibold leading-7 text-[var(--dim)]">
-            {t("طلبات استعادة حساب الشركات برقم الهاتف. لا توجد رسائل SMS تلقائية: أصدر الرمز هنا ثم أرسله إلى الشركة عبر واتساب. الرمز صالح 15 دقيقة ولا يظهر لطالب الاستعادة على الشاشة.")}
-          </p>
-          {state.adminRecoveries.length === 0 ? (
-            <p className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm font-bold text-[var(--dim)]">
-              {t("لا طلبات استعادة حساب معلقة.")}
-            </p>
-          ) : (
-            state.adminRecoveries.map((r) => {
-              const issued = issuedCodes[r.id];
-              return (
-                <article
-                  key={r.id}
-                  className="space-y-2 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-extrabold text-[var(--text)]">{r.companyName}</span>
-                    <span className="text-sm font-semibold text-[var(--dim)]" dir="ltr">{r.phone}</span>
-                    <span className="text-xs font-semibold text-[var(--dim)]">
-                      {fmtDateTime(r.createdAt)}
-                      {r.issued
-                        ? ` · ${t("أُصدر رمز، ينتهي {0}", r.expiresAt ? fmtDateTime(r.expiresAt) : "")}`
-                        : ` · ${t("بانتظار إصدار الرمز")}`}
-                    </span>
-                  </div>
-                  {issued && (
-                    <p className="rounded-2xl bg-[var(--surface-alt)] px-3 py-2 text-sm font-extrabold text-[var(--text)]">
-                      {t("رمز الاستعادة:")} <span dir="ltr">{issued.code}</span>
-                      {" · "}
-                      {t("ينتهي {0}", fmtDateTime(issued.expiresAt))}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-3">
-                    <button
-                      type="button"
-                      className={primaryBtn}
-                      disabled={issueRecovery.isPending}
-                      onClick={() => issueRecovery.mutate(r.id)}
-                    >
-                      {r.issued ? t("إصدار رمز جديد") : t("إصدار رمز الاستعادة")}
-                    </button>
-                    {issued && (
-                      <a
-                        className={navyBtn}
-                        href={waLink(
-                          r.whatsapp || r.phone,
-                          t(
-                            "مرحباً {0}، رمز استعادة حساب شركتكم في منصة كراء كار هو {1}. صالح 15 دقيقة. أدخلوه في شاشة «نسيت كلمة المرور؟» مع كلمة سر جديدة، ولا تشاركوه مع أي شخص.",
-                            r.companyName,
-                            issued.code,
-                          ),
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={t("إرسال رمز الاستعادة إلى {0} عبر واتساب", r.companyName)}
-                      >
-                        <MessageCircle size={16} /> {t("إرسال الرمز عبر واتساب")}
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      className={ghostBtn}
-                      disabled={dismissRecovery.isPending}
-                      onClick={() => dismissRecovery.mutate(r.id)}
-                    >
-                      {t("إلغاء الطلب")}
-                    </button>
-                  </div>
-                </article>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {section === "settings" && (
-        <AdminSettingsForm
-          key={JSON.stringify(state.settings)}
-          state={state}
-          onSaved={() => { invalidate(); setNotice(t("حُفظت إعدادات المنصة")); }}
-        />
-      )}
-    </div>
-  );
-}
-
-function AdminSettingsForm({ state, onSaved }: { state: State; onSaved: () => void }) {
-  const [fee, setFee] = useState(String(state.settings.subscriptionFee));
-  const [feeCurrency, setFeeCurrency] = useState(state.settings.subscriptionCurrency);
-  const [days, setDays] = useState(String(state.settings.subscriptionDays));
-  const [instructions, setInstructions] = useState(state.settings.paymentInstructions);
-  const [discount, setDiscount] = useState(String(state.settings.firstBookingDiscountPercent));
-  const [freeCarLimit, setFreeCarLimit] = useState(String(state.settings.freeCarLimit));
-  const [freeImageDim, setFreeImageDim] = useState(String(state.settings.freeImageMaxDimension));
-  const [freeImageMb, setFreeImageMb] = useState(String(state.settings.freeImageMaxBytes / 1024 / 1024));
-  const [paidImageDim, setPaidImageDim] = useState(String(state.settings.paidImageMaxDimension));
-  const [paidImageMb, setPaidImageMb] = useState(String(state.settings.paidImageMaxBytes / 1024 / 1024));
-  const [brandName, setBrandName] = useState(state.settings.brandName);
-  const [brandLatin, setBrandLatin] = useState(state.settings.brandLatin);
-  const [supportWhatsapp, setSupportWhatsapp] = useState(state.settings.supportWhatsapp);
-  const [statsMinCompanies, setStatsMinCompanies] = useState(String(state.settings.statsMinCompanies));
-  const [statsMinCars, setStatsMinCars] = useState(String(state.settings.statsMinCars));
-  const [statsMinCities, setStatsMinCities] = useState(String(state.settings.statsMinCities));
-  const [rates, setRates] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      MAJOR_CURRENCIES.map((code) => [code, String(state.settings.exchangeRates[code] ?? "")]),
-    ),
-  );
-  const [videoSeconds, setVideoSeconds] = useState(String(state.settings.videoMaxSeconds));
-  const [videoMb, setVideoMb] = useState(String(state.settings.videoMaxBytes / 1024 / 1024));
-  const [error, setError] = useState("");
-
-  const save = useMutation({
-    mutationFn: () =>
-      api.adminSaveSettings({
-        brandName: brandName.trim(),
-        brandLatin: brandLatin.trim(),
-        supportWhatsapp: supportWhatsapp.trim(),
-        statsMinCompanies: Number(statsMinCompanies) || 0,
-        statsMinCars: Number(statsMinCars) || 0,
-        statsMinCities: Number(statsMinCities) || 0,
-        exchangeRates: Object.fromEntries(
-          Object.entries(rates)
-            .map(([code, value]) => [code, Number(value)] as const)
-            .filter(([, value]) => Number.isFinite(value) && value > 0),
-        ),
-        subscriptionFee: Number(fee) || 0,
-        subscriptionCurrency: feeCurrency,
-        subscriptionDays: Number(days) || 30,
-        paymentInstructions: instructions.trim(),
-        firstBookingDiscountPercent: Number(discount) || 0,
-        freeCarLimit: Number(freeCarLimit) || 0,
-        freeImageMaxDimension: Number(freeImageDim) || 1280,
-        freeImageMaxBytes: Math.round((Number(freeImageMb) || 1) * 1024 * 1024),
-        paidImageMaxDimension: Number(paidImageDim) || 2560,
-        paidImageMaxBytes: Math.round((Number(paidImageMb) || 5) * 1024 * 1024),
-        videoMaxSeconds: Number(videoSeconds) || 60,
-        videoMaxBytes: Math.round((Number(videoMb) || 100) * 1024 * 1024),
-      }),
-    onSuccess: onSaved,
-    onError: (e) => setError(errMsg(e)),
-  });
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (brandName.trim().length < 1) return setError(t("اكتب اسم المنصة"));
-        if (!feeCurrency) return setError(t("اختر عملة الاشتراك — يجب أن يظهر السعر دائماً بعملته"));
-        if (!Number(days) || Number(days) < 1) return setError(t("اكتب مدة الاشتراك بالأيام"));
-        setError("");
-        save.mutate();
-      }}
-      className="space-y-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-sm"
-    >
-      <h2 className="text-lg font-extrabold text-[var(--text)]">{t("إعدادات الاشتراك والباقات والدفع")}</h2>
-      <p className="text-sm font-semibold leading-7 text-[var(--dim)]">
-        {t("كل حدود الباقتين المجانية والمدفوعة من مكان واحد هنا، وتُفرض على الخادم. عدّل سعر الاشتراك الرمزي وعملته ومدته وتعليمات الدفع وحدود السيارات والصور والفيديو كما يناسبك.")}{" "}</p>
-      <h3 className="text-base font-extrabold text-[var(--text)]">{t("هوية المنصة والدعم")}</h3>
-      <div className="grid gap-3 md:grid-cols-2">
-        <Field label={t("اسم المنصة")}>
-          <input {...FIELDS.adminSaveSettings.brandName} aria-label={t("اسم المنصة")} className={inputCls} value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder="كراء كار" />
-        </Field>
-        <Field label={t("الاسم بالأحرف اللاتينية")}>
-          <input {...FIELDS.adminSaveSettings.brandLatin} aria-label={t("اسم المنصة بالأحرف اللاتينية")} className={inputCls} dir="ltr" value={brandLatin} onChange={(e) => setBrandLatin(e.target.value)} placeholder="KRAA CAR" />
-        </Field>
-      </div>
-      <PhoneField
-        label={t("واتساب دعم المنصة (اتركه فارغاً لإخفاء زر الدعم)")}
-        ariaLabel={t("رقم واتساب دعم المنصة")}
-        value={supportWhatsapp}
-        onChange={setSupportWhatsapp}
-      />
-      <h3 className="text-base font-extrabold text-[var(--text)]">{t("إظهار أرقام الصفحة الرئيسية")}</h3>
-      <p className="text-xs font-semibold leading-6 text-[var(--dim)]">
-        {t("تبقى عدّادات الشركات والسيارات والمدن مخفية حتى تصل إلى هذه الحدود، حتى لا تظهر أرقام صغيرة أو صفرية للزوار. حدّ المدن يسري أيضاً على عدّاد البلدان.")}
-      </p>
-      <div className="grid gap-3 md:grid-cols-3">
-        <Field label={t("أقل عدد شركات للإظهار")}>
-          <input {...FIELDS.adminSaveSettings.statsMinCompanies} aria-label={t("أقل عدد شركات لإظهار العدّاد")} className={inputCls} inputMode="numeric" value={statsMinCompanies} onChange={(e) => setStatsMinCompanies(e.target.value)} />
-        </Field>
-        <Field label={t("أقل عدد سيارات للإظهار")}>
-          <input {...FIELDS.adminSaveSettings.statsMinCars} aria-label={t("أقل عدد سيارات لإظهار العدّاد")} className={inputCls} inputMode="numeric" value={statsMinCars} onChange={(e) => setStatsMinCars(e.target.value)} />
-        </Field>
-        <Field label={t("أقل عدد مدن للإظهار")}>
-          <input {...FIELDS.adminSaveSettings.statsMinCities} aria-label={t("أقل عدد مدن لإظهار العدّاد")} className={inputCls} inputMode="numeric" value={statsMinCities} onChange={(e) => setStatsMinCities(e.target.value)} />
-        </Field>
-      </div>
-      <h3 className="text-base font-extrabold text-[var(--text)]">{t("أسعار صرف العملات (تقريبية)")}</h3>
-      <p className="text-xs font-semibold leading-6 text-[var(--dim)]">
-        {t("تُستخدم لعرض أسعار الشركات محوّلة تقريبياً بعملة الزبون (علامة ≈)، والسعر الأصلي بعملة الشركة هو المعتمد دائماً. اكتب كم وحدة من كل عملة تساوي 1 دولار أمريكي، وحدّثها بنفسك — ليست أسعاراً لحظية.")}
-      </p>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        {MAJOR_CURRENCIES.filter((code) => code !== "USD").map((code) => (
-          <Field key={code} label={`${code} — ${currencyName(code)}`}>
-            <input
-              aria-label={t("سعر صرف {0} مقابل الدولار", code)}
-              className={inputCls}
-              inputMode="decimal"
-              dir="ltr"
-              value={rates[code] ?? ""}
-              onChange={(e) => setRates({ ...rates, [code]: e.target.value })}
-            />
-          </Field>
-        ))}
-      </div>
-      <div className="grid gap-3 md:grid-cols-2">
-        <Field label={t("رسم الاشتراك ({0})", feeCurrency || t("اختر العملة"))}>
-          <input {...FIELDS.adminSaveSettings.subscriptionFee} aria-label={t("رسم الاشتراك")} className={inputCls} inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} />
-        </Field>
-        <Field label={t("عملة الاشتراك")}>
-          <CurrencySelect
-            ariaLabel={t("عملة رسم الاشتراك")}
-            value={feeCurrency}
-            onChange={setFeeCurrency}
-          />
-        </Field>
-      </div>
-      <div className="grid gap-3 md:grid-cols-2">
-        <Field label={t("مدة الاشتراك (يوم)")}>
-          <input {...FIELDS.adminSaveSettings.subscriptionDays} aria-label={t("مدة الاشتراك بالأيام")} className={inputCls} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
-        </Field>
-        <Field label={t("خصم أول حجز للزبون (%)")}>
-          <input {...FIELDS.adminSaveSettings.firstBookingDiscountPercent} aria-label={t("نسبة خصم أول حجز")} className={inputCls} inputMode="numeric" value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder={t("0 = بلا خصم")} />
-        </Field>
-      </div>
-      <h3 className="text-base font-extrabold text-[var(--text)]">{t("حدود الباقة المجانية")}</h3>
-      <div className="grid gap-3 md:grid-cols-3">
-        <Field label={t("أقصى سيارات منشورة (مجاني)")}>
-          <input {...FIELDS.adminSaveSettings.freeCarLimit} aria-label={t("أقصى سيارات منشورة في الباقة المجانية")} className={inputCls} inputMode="numeric" value={freeCarLimit} onChange={(e) => setFreeCarLimit(e.target.value)} />
-        </Field>
-        <Field label={t("أقصى بُعد للصورة (بكسل، مجاني)")}>
-          <input {...FIELDS.adminSaveSettings.freeImageMaxDimension} aria-label={t("أقصى بُعد لصورة الباقة المجانية بالبكسل")} className={inputCls} inputMode="numeric" value={freeImageDim} onChange={(e) => setFreeImageDim(e.target.value)} />
-        </Field>
-        <Field label={t("أقصى حجم للصورة (ميغابايت، مجاني)")}>
-          <input aria-label={t("أقصى حجم لصورة الباقة المجانية بالميغابايت")} className={inputCls} inputMode="decimal" value={freeImageMb} onChange={(e) => setFreeImageMb(e.target.value)} />
-        </Field>
-      </div>
-      <h3 className="text-base font-extrabold text-[var(--text)]">{t("حدود الباقة المدفوعة والفيديو")}</h3>
-      <div className="grid gap-3 md:grid-cols-2">
-        <Field label={t("أقصى بُعد للصورة (بكسل، مدفوع)")}>
-          <input {...FIELDS.adminSaveSettings.paidImageMaxDimension} aria-label={t("أقصى بُعد لصورة الباقة المدفوعة بالبكسل")} className={inputCls} inputMode="numeric" value={paidImageDim} onChange={(e) => setPaidImageDim(e.target.value)} />
-        </Field>
-        <Field label={t("أقصى حجم للصورة (ميغابايت، مدفوع)")}>
-          <input aria-label={t("أقصى حجم لصورة الباقة المدفوعة بالميغابايت")} className={inputCls} inputMode="decimal" value={paidImageMb} onChange={(e) => setPaidImageMb(e.target.value)} />
-        </Field>
-        <Field label={t("أقصى مدة للفيديو (ثانية)")}>
-          <input {...FIELDS.adminSaveSettings.videoMaxSeconds} aria-label={t("أقصى مدة لفيديو السيارة بالثواني")} className={inputCls} inputMode="numeric" value={videoSeconds} onChange={(e) => setVideoSeconds(e.target.value)} />
-        </Field>
-        <Field label={t("أقصى حجم للفيديو (ميغابايت)")}>
-          <input aria-label={t("أقصى حجم لفيديو السيارة بالميغابايت")} className={inputCls} inputMode="decimal" value={videoMb} onChange={(e) => setVideoMb(e.target.value)} />
-        </Field>
-      </div>
-      <p className="text-xs font-semibold leading-6 text-[var(--dim)]">
-        {t("الباقة المدفوعة: سيارات منشورة بلا حد وفيديو واحد لكل سيارة (MP4/MOV). عند انتهاء الاشتراك لا يُحذف شيء: تبقى السيارات منشورة، تُخفى الفيديوهات، ويُمنع النشر فوق حد الباقة المجانية حتى التجديد.")}{" "}</p>
-      <Field label={t("تعليمات دفع الاشتراك")}>
-        <textarea
-          {...FIELDS.adminSaveSettings.paymentInstructions}
-          aria-label={t("تعليمات دفع الاشتراك")}
-          className={inputCls}
-          rows={5}
-          value={instructions}
-          onChange={(e) => setInstructions(e.target.value)}
-          placeholder={t("مثال: حوّل مبلغ الاشتراك إلى الحساب البنكي رقم … باسم … أو عبر وسيلة الدفع المتاحة في بلدك، ثم اكتب مرجع التحويل عند التسجيل.")}
-        />
-      </Field>
-      {error && <Notice kind="error">{error}</Notice>}
-      <button type="submit" className={`${primaryBtn} w-full`} disabled={save.isPending}>
-        {save.isPending ? t("جارٍ الحفظ…") : t("حفظ الإعدادات")}
-      </button>
-    </form>
-  );
-}
-
 export function App() {
   const [lang, setLangState] = useState<Lang>(() => detectLang());
   // t()/money()/dates read the module-level language; setting it during
@@ -5007,7 +4442,8 @@ export function App() {
 
   const selectedCar = state?.cars.find((c) => c.id === selectedCarId) ?? null;
   const pendingApprovals = state?.isAdmin
-    ? state.adminCompanies.filter((c) => c.status === "pending").length
+    ? state.adminCompanies.filter((c) => c.status === "pending").length +
+      state.adminReports.filter((r) => r.status === "open").length
     : 0;
   const accountLabel = activeSession ? t("شركتي") : t("للشركات");
 

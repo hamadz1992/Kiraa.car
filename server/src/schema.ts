@@ -231,3 +231,25 @@ export const videoChunks = sqliteTable("video_chunks", {
   chunkIndex: integer("chunk_index").notNull(),
   data: blob("data", { mode: "buffer" }).notNull(),
 });
+
+export const authAttempts = sqliteTable("auth_attempts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  key: text("key").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const reports = sqliteTable("reports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  companyId: integer("company_id").notNull(),
+  carId: integer("car_id"),
+  bookingId: integer("booking_id"),
+  reporterName: text("reporter_name").notNull(),
+  reporterPhone: text("reporter_phone").notNull(),
+  reason: text("reason", { enum: ["theft", "mismatch", "no_response", "price", "other"] }).notNull(),
+  details: text("details").notNull(),
+  status: text("status", { enum: ["open", "kept", "resolved", "rejected"] }).notNull().default("open"),
+  blocking: integer("blocking", { mode: "boolean" }).notNull().default(false),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
