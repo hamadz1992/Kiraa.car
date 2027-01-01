@@ -110,3 +110,35 @@ node --test tests/booking-time.test.mjs  # Node 22.18+ / 24
 python3 tests/database_integrity.py
 ```
 Full build and typecheck still require the Muse SDK and pinned dependencies.
+
+### Migration dry run and publishing checklist
+
+1. In Muse, export a consistent, offline SQLite backup (including any committed
+   WAL changes) and a separate media-blob backup. Keep these private; never
+   commit them to GitHub. Keep a recoverable previous application version.
+2. On a trusted machine with Python 3, from this checkout run
+   `python3 scripts/preflight_migration.py /path/to/offline-backup.db`.
+   The script opens the backup read-only, copies it into memory, checks its
+   schema and integrity, and rehearses 0014 transactionally when absent. It
+   verifies original application-table row values and counts, and prints
+   only aggregate counts, never account or customer values. Ensure enough RAM
+   for the backup and run only on an offline copy, not the live DB. A partial
+   migration or missing schema stops the rehearsal. `already_present` means
+   the expected object/column names exist, not that Muse's migration journal
+   or every object definition has been independently verified. Nonzero legacy
+   conflict counts need manual reconciliation; no records are silently removed.
+3. In a staging Muse environment, restore the database and media backups,
+   verify the platform's migration journal, apply 0014 using Muse's own
+   migration mechanism, run `bun run typecheck` and `bun run build`, and test
+   customer booking/tracking, agency confirmation and cancellation, and admin
+   approval/verification with test accounts. Do not manually edit the migration
+   journal or apply the migration twice.
+4. Publish the matching client/server together only after the staging checks
+   pass. If migration/build fails, stop; restore the previous app and database
+   via Muse's supported recovery process. Do not restore an older database over
+   newer customer writes without reconciliation.
+
+The GitHub Actions regression workflow runs the independent Node and Python
+checks on pushes to `main` and pull requests. The migration rehearsal also has
+five standalone checks (`python3 tests/migration_preflight.py`). These checks
+are not a substitute for a Muse build or staging test and never deploy the app.

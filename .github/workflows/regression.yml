@@ -1,0 +1,28 @@
+name: Booking and migration regression tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Availability tests
+        run: node --test tests/booking-time.test.mjs
+      - name: SQLite integrity tests
+        run: python3 tests/database_integrity.py
+      - name: Migration dry-run tests
+        run: python3 tests/migration_preflight.py
