@@ -37,6 +37,11 @@ export const companies = sqliteTable("companies", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   ownerName: text("owner_name").notNull().default(""),
+  // Public business pickup location (never a customer address).
+  pickupAddress: text("pickup_address").notNull().default(""),
+  // Private business reference visible only to the agency and admin.
+  businessRegistration: text("business_registration").notNull().default(""),
+  verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
   // ISO 3166-1 alpha-2 country code; empty for records created before
   // global support, editable from the company profile (never invented).
   country: text("country").notNull().default(""),
@@ -110,6 +115,8 @@ export const bookings = sqliteTable("bookings", {
   carId: integer("car_id").notNull(),
   companyId: integer("company_id").notNull(),
   customerId: integer("customer_id"),
+  // Optional secret hash for guest status tracking; legacy bookings have no code.
+  trackingHash: text("tracking_hash"),
   carName: text("car_name").notNull(),
   companyName: text("company_name").notNull().default(""),
   customerName: text("customer_name").notNull(),
@@ -253,3 +260,4 @@ export const reports = sqliteTable("reports", {
   blocking: integer("blocking", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
+

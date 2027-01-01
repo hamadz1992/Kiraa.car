@@ -1,6 +1,7 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { asc, desc, eq, ne, and, isNull, lt, sql } from "drizzle-orm";
 import * as schema from "./schema";
+import { bookingBounds, clockTime, dateOnly, intersects, rentalRange, type RentalPeriod } from "./booking-time";
 
 // ---------- shared schemas ----------
 const categoryEnum = z.enum(["economy", "compact", "suv", "luxury", "van", "pickup"]);
@@ -115,10 +116,13 @@ const publicCompanySchema = z.object({
   carCount: z.number(),
   plan: planEnum,
   verified: z.boolean(),
+  pickupAddress: z.string(),
 });
 
 const adminCompanySchema = publicCompanySchema.extend({
   ownerName: z.string(),
+  businessRegistration: z.string(),
+  verifiedAt: z.string().nullable(),
   email: z.string(),
   status: companyStatusEnum,
   paymentReference: z.string(),
@@ -345,7 +349,14 @@ async function throttle(ctx: Ctx, scope: string, identifier: string) {
   if (rows.filter((r) => r.createdAt.getTime() > since).length >= MAX_ATTEMPTS) {
     throw new Error("محاولات كثيرة خاطئة. انتظر 15 دقيقة ثم حاول من جديد.");
   }
-  await db.insert(schema.authAttempts).values({ key });
+  try {
+    // An SQLite trigger enforces this count at the write boundary as well.
+    await db.insert(schema.authAttempts).values({ key });
+  } catch (error) {
+    if (dbErrorCode(error, "KIRAA_AUTH_LIMIT")) throw new Error("محاولات كثيرة خاطئة. انتظر 15 دقيقة ثم حاول من جديد.");
+    throw error;
+  }
+  await db.delete(schema.authAttempts).where(and(eq(schema.authAttempts.key, key), lt(schema.authAttempts.createdAt, new Date(since))));
   return async () => {
     await db.delete(schema.authAttempts).where(eq(schema.authAttempts.key, key));
   };
@@ -366,6 +377,7 @@ function phonesMatch(a: string, b: string): boolean {
   const db = normalizePhone(b).replace(/\D/g, "").replace(/^0+/, "");
   if (!da || !db) return false;
   if (da === db) return true;
+  if (normalizePhone(a).startsWith("+") && normalizePhone(b).startsWith("+")) return false;
   const shorter = da.length < db.length ? da : db;
   const longer = da.length < db.length ? db : da;
   return shorter.length >= 9 && longer.endsWith(shorter);
@@ -383,6 +395,7 @@ function normalizeEmail(email: string): string {
 async function assertEmailAvailable(ctx: Ctx, email: string, excludeCompanyId?: number) {
   const normalized = normalizeEmail(email);
   if (!normalized) return;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) throw new Error("اكتب بريداً إلكترونياً صحيحاً أو اتركه فارغاً");
   const db = ctx.db<typeof schema>();
   const all = await db.select().from(schema.companies);
   const taken = all.some(
@@ -558,108 +571,10 @@ async function storeImage(
   return key;
 }
 
-/**
- * Import a car image from a user-supplied URL (the original image-URL field):
- * fetched server-side, checked against the plan's size/dimension limits, and
- * stored as an owned blob so the limits cannot be bypassed with a link.
- */
-async function importImageFromUrl(
-  ctx: Ctx,
-  urlStr: string,
-  settings: SettingsRow,
-  plan: Plan,
-): Promise<string> {
-  let url: URL;
-  try {
-    url = new URL(urlStr);
-  } catch {
-    throw new Error("رابط الصورة غير صحيح، تأكد من الرابط أو ارفع الصورة من جهازك");
-  }
-  const assertPublicUrl = (u: URL) => {
-    const host = u.hostname.toLowerCase();
-    // https only, and no IP-literal host at all (v4 or v6): a public image
-    // link always has a domain name.
-    const ipLiteral =
-      host.startsWith("[") || host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-    const privateHost =
-      host === "localhost" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      ipLiteral;
-    if (u.protocol !== "https:" || privateHost) {
-      throw new Error("رابط الصورة يجب أن يكون رابطاً عاماً يبدأ بـ https://");
-    }
-  };
-  assertPublicUrl(url);
-  const limits = imageLimits(settings, plan);
-  // Follow redirects manually, re-validating every target so a public URL
-  // cannot bounce the server to a private or link-local address.
-  let res: Response | null = null;
-  let current = url;
-  for (let hop = 0; hop <= 3; hop++) {
-    try {
-      res = await fetch(current, { redirect: "manual", signal: AbortSignal.timeout(15000) });
-    } catch {
-      throw new Error("تعذر جلب الصورة من الرابط، تأكد منه أو ارفع الصورة من جهازك");
-    }
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location");
-      if (!location || hop === 3) {
-        throw new Error("تعذر جلب الصورة من الرابط، تأكد منه أو ارفع الصورة من جهازك");
-      }
-      current = new URL(location, current);
-      assertPublicUrl(current);
-      continue;
-    }
-    break;
-  }
-  if (!res) throw new Error("تعذر جلب الصورة من الرابط، تأكد منه أو ارفع الصورة من جهازك");
-  if (!res.ok) {
-    throw new Error("تعذر جلب الصورة من الرابط، تأكد منه أو ارفع الصورة من جهازك");
-  }
-  const mimeType = (res.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";
-  const extByMime: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
-  const ext = extByMime[mimeType];
-  if (!ext) throw new Error("الرابط لا يشير إلى صورة JPG أو PNG أو WebP");
-  const declared = Number(res.headers.get("content-length") ?? 0);
-  if (declared > limits.maxBytes) {
-    throw new Error(
-      `حجم الصورة في الرابط أكبر من حد باقتك (${Math.round(limits.maxBytes / 1024)} كيلوبايت). ارفعها من جهازك لتُصغَّر تلقائياً، أو اشترك في الباقة المدفوعة.`,
-    );
-  }
-  // Stream with a hard cap at the plan limit: a lying or missing
-  // content-length cannot make the server buffer an unbounded body.
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("تعذر جلب الصورة من الرابط، تأكد منه أو ارفع الصورة من جهازك");
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > limits.maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw new Error(
-        `حجم الصورة في الرابط أكبر من حد باقتك (${Math.round(limits.maxBytes / 1024)} كيلوبايت). ارفعها من جهازك لتُصغَّر تلقائياً، أو اشترك في الباقة المدفوعة.`,
-      );
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  validateImageBytes(bytes, mimeType, settings, plan);
-  const key = `cars/${crypto.randomUUID()}.${ext}`;
-  await ctx.blobs.put(key, bytes, { contentType: mimeType });
-  return key;
+// Remote images are retrieved by the browser (CORS) and uploaded as bytes.
+// The server never fetches a caller-supplied URL, eliminating its SSRF path.
+function requireUploadedImage(imageUrl: string) {
+  if (imageUrl) throw new Error("استورد الصورة من المتصفح أو ارفعها من جهازك");
 }
 
 /** Parse duration (seconds) from an MP4/MOV mvhd box; null when not found. */
@@ -759,7 +674,8 @@ async function toCar(
 }
 
 /** Completed-booking count per car id, from the bookings list. */
-function completedByCar(allBookings: BookingRow[]): Map<number, number> {
+type BookingStat = Pick<BookingRow, "carId" | "companyId" | "status">;
+function completedByCar(allBookings: BookingStat[]): Map<number, number> {
   const counts = new Map<number, number>();
   for (const b of allBookings) {
     if (b.status === "completed") counts.set(b.carId, (counts.get(b.carId) ?? 0) + 1);
@@ -855,7 +771,7 @@ function toBooking(b: BookingRow) {
 function publicCompany(
   c: CompanyRow,
   allCars: CarRow[],
-  allBookings: BookingRow[],
+  allBookings: BookingStat[],
   allReviews: ReviewRow[] = [],
 ) {
   return {
@@ -878,20 +794,23 @@ function publicCompany(
     ...ratingStats(allReviews, c.id),
     carCount: allCars.filter((car) => car.companyId === c.id).length,
     plan: planOf(c),
-    // Only approved companies are ever public; approval is the verification.
-    verified: c.status === "approved",
+    // Publication approval is distinct from checked business registration.
+    verified: c.status === "approved" && c.verifiedAt !== null,
+    pickupAddress: c.pickupAddress,
   };
 }
 
 function adminCompany(
   c: CompanyRow,
   allCars: CarRow[],
-  allBookings: BookingRow[],
+  allBookings: BookingStat[],
   allReviews: ReviewRow[] = [],
 ) {
   return {
     ...publicCompany(c, allCars, allBookings, allReviews),
     ownerName: c.ownerName,
+    businessRegistration: c.businessRegistration,
+    verifiedAt: c.verifiedAt?.toISOString() ?? null,
     email: c.email,
     status: c.status,
     paymentReference: c.paymentReference,
@@ -1015,14 +934,37 @@ async function enforceCarLimit(
   }
 }
 
-/** True when a confirmed booking of this car shares at least one rental day. */
-async function hasConfirmedOverlap(ctx: Ctx, carId: number, from: string, to: string, excludeId = 0) {
-  const rows = await ctx
-    .db<typeof schema>()
-    .select()
-    .from(schema.bookings)
+// The write boundary is also protected by migration 0014, even on concurrent requests.
+async function hasConfirmedOverlap(ctx: Ctx, carId: number, period: RentalPeriod, excludeId = 0) {
+  const rows = await ctx.db<typeof schema>().select().from(schema.bookings)
     .where(and(eq(schema.bookings.carId, carId), eq(schema.bookings.status, "confirmed")));
-  return rows.some((b) => b.id !== excludeId && b.pickupDate < to && from < b.returnDate);
+  const range = bookingBounds(period);
+  return rows.some((b) => b.id !== excludeId && intersects(bookingBounds(b), range));
+}
+function dbErrorCode(error: unknown, code: string): boolean {
+  let current: unknown = error;
+  for (let i = 0; i < 6 && current; i++) {
+    if (String(current).includes(code)) return true;
+    current = typeof current === "object" && current !== null && "cause" in current ? current.cause : null;
+  }
+  return false;
+}
+function rethrowBookingError(error: unknown): never {
+  if (dbErrorCode(error, "KIRAA_BOOKING_OVERLAP")) throw new Error("يوجد حجز مؤكد آخر لهذه السيارة في نفس الفترة");
+  if (dbErrorCode(error, "KIRAA_CAR_UNAVAILABLE")) throw new Error("هذه السيارة غير متاحة حالياً");
+  if (dbErrorCode(error, "KIRAA_ACTIVE_BOOKING")) throw new Error("ألغِ الطلبات المعلقة وأتمم الحجوزات المؤكدة قبل حذف السيارة");
+  throw error;
+}
+const periodSchema = z.object({
+  pickupDate: z.string().length(10),
+  pickupTime: z.string().length(5),
+  returnDate: z.string().length(10),
+  returnTime: z.string().length(5),
+});
+function checkedRange(period: RentalPeriod) {
+  const range = rentalRange(period);
+  if (!range) throw new Error("اختر تواريخ وساعات استلام وإرجاع صحيحة (من يوم إلى 90 يوماً)");
+  return range;
 }
 
 function addDays(dateStr: string, days: number): string {
@@ -1098,6 +1040,29 @@ async function verifyCompletedBooking(ctx: Ctx, bookingId: number, phone: string
 
 // ---------- actions ----------
 export const Actions = {
+  getAvailability: defineAction({
+    description: "Returns only available public car IDs for a valid local pickup/return period. No booking or customer details are disclosed.",
+    request: periodSchema,
+    response: z.object({ availableCarIds: z.array(z.number()) }),
+    async handler(ctx, period) {
+      const range = checkedRange(period);
+      const db = ctx.db<typeof schema>();
+      const active = await db.select({ id: schema.cars.id }).from(schema.cars)
+        .innerJoin(schema.companies, eq(schema.cars.companyId, schema.companies.id))
+        .where(and(eq(schema.cars.available, true), eq(schema.companies.status, "approved")));
+      const busy = await db.select({
+        carId: schema.bookings.carId,
+        pickupDate: schema.bookings.pickupDate, pickupTime: schema.bookings.pickupTime,
+        returnDate: schema.bookings.returnDate, returnTime: schema.bookings.returnTime,
+      }).from(schema.bookings).where(and(
+        eq(schema.bookings.status, "confirmed"),
+        sql`${schema.bookings.pickupDate} <= ${period.returnDate}`,
+        sql`${schema.bookings.returnDate} >= ${period.pickupDate}`,
+      ));
+      const blocked = new Set(busy.filter((b) => intersects(bookingBounds(b), range)).map((b) => b.carId));
+      return { availableCarIds: active.map((c) => c.id).filter((id) => !blocked.has(id)) };
+    },
+  }),
 
   submitReport: defineAction({
     description: "Guest report against a company. A report never suspends a company by itself; only an admin confirmation (adminResolveReport 'kept') suspends.",
@@ -1206,10 +1171,11 @@ export const Actions = {
         .from(schema.companies)
         .orderBy(asc(schema.companies.id));
       const allCars = await db.select().from(schema.cars).orderBy(asc(schema.cars.dailyPrice));
-      const allBookings = await db
-        .select()
-        .from(schema.bookings)
-        .orderBy(desc(schema.bookings.id));
+      const admin = isAdmin(ctx);
+      const adminBookings = admin ? await db.select().from(schema.bookings).orderBy(desc(schema.bookings.id)) : [];
+      const allBookings: BookingStat[] = admin ? adminBookings : await db.select({
+        carId: schema.bookings.carId, companyId: schema.bookings.companyId, status: schema.bookings.status,
+      }).from(schema.bookings).where(eq(schema.bookings.status, "completed"));
       const allReviews = await db
         .select()
         .from(schema.reviews)
@@ -1231,7 +1197,6 @@ export const Actions = {
           ),
       );
 
-      const admin = isAdmin(ctx);
       const allRecoveries = admin
         ? await db
             .select()
@@ -1260,7 +1225,7 @@ export const Actions = {
               ),
             )
           : [],
-        adminBookings: admin ? allBookings.map(toBooking) : [],
+        adminBookings: adminBookings.map(toBooking),
         adminReports: admin
           ? (await db.select().from(schema.reports).orderBy(desc(schema.reports.id))).map((r) => ({
               id: r.id,
@@ -1360,7 +1325,10 @@ export const Actions = {
           status: "pending",
           paymentReference: args.paymentReference,
         })
-        .returning();
+        .returning().catch((error: unknown) => {
+          if (dbErrorCode(error, "KIRAA_DUPLICATE_COMPANY")) throw new Error("هذا الرقم أو البريد الإلكتروني مسجل من قبل");
+          throw error;
+        });
       if (!inserted) throw new Error("تعذر تسجيل الشركة");
       ctx.invalidateQueries();
       return {
@@ -1701,6 +1669,8 @@ export const Actions = {
       companyId: z.number().int().positive().optional(),
       name: z.string().trim().min(2).max(100),
       ownerName: z.string().trim().max(100).default(""),
+      pickupAddress: z.string().trim().max(240).optional(),
+      businessRegistration: z.string().trim().max(100).optional(),
       country: countryCode.optional(),
       city: z.string().trim().min(2).max(60),
       currency: currencyCode.optional(),
@@ -1723,6 +1693,8 @@ export const Actions = {
         .set({
           name: args.name,
           ownerName: args.ownerName,
+          pickupAddress: args.pickupAddress ?? company.pickupAddress,
+          businessRegistration: args.businessRegistration ?? company.businessRegistration,
           country: args.country ?? company.country,
           city: args.city,
           currency: args.currency ?? company.currency,
@@ -1736,7 +1708,10 @@ export const Actions = {
           termsCompleted: true,
           paymentReference: args.paymentReference || company.paymentReference,
         })
-        .where(eq(schema.companies.id, company.id));
+        .where(eq(schema.companies.id, company.id)).catch((error: unknown) => {
+          if (dbErrorCode(error, "KIRAA_DUPLICATE_COMPANY")) throw new Error("هذا الرقم أو البريد الإلكتروني مسجل من قبل");
+          throw error;
+        });
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1779,11 +1754,8 @@ export const Actions = {
       await requireCompanyTerms(ctx, company, args.terms);
       const settings = await getSettings(ctx);
       if (args.car.available) await enforceCarLimit(ctx, company, settings);
-      const imageBlobKey =
-        (await storeImage(ctx, args.car.image, settings, planOf(company), "cars")) ??
-        (args.car.imageUrl
-          ? await importImageFromUrl(ctx, args.car.imageUrl, settings, planOf(company))
-          : null);
+      requireUploadedImage(args.car.imageUrl);
+      const imageBlobKey = await storeImage(ctx, args.car.image, settings, planOf(company), "cars");
       const db = ctx.db<typeof schema>();
       const { image: _image, removeImage: _remove, ...fields } = args.car;
       const [inserted] = await db
@@ -1819,6 +1791,9 @@ export const Actions = {
         .from(schema.companies)
         .where(eq(schema.companies.id, existing.companyId));
       const owner = ownerRows[0] ?? company;
+      if (!isAdmin(ctx) && (owner.status === "rejected" || owner.status === "suspended")) {
+        throw new Error("حساب الشركة موقوف أو مرفوض، تواصل مع إدارة المنصة");
+      }
       await requireCompanyTerms(ctx, owner, args.terms);
       const settings = await getSettings(ctx);
       if (args.car.available && !existing.available) {
@@ -1826,11 +1801,8 @@ export const Actions = {
       }
       let imageBlobKey = existing.imageBlobKey;
       let imageUrl = existing.imageUrl;
-      const newKey =
-        (await storeImage(ctx, args.car.image, settings, planOf(owner), "cars")) ??
-        (args.car.imageUrl && args.car.imageUrl !== existing.imageUrl
-          ? await importImageFromUrl(ctx, args.car.imageUrl, settings, planOf(owner))
-          : null);
+      if (args.car.imageUrl !== existing.imageUrl) requireUploadedImage(args.car.imageUrl);
+      const newKey = await storeImage(ctx, args.car.image, settings, planOf(owner), "cars");
       if (newKey) {
         if (existing.imageBlobKey) await ctx.blobs.delete(existing.imageBlobKey).catch(() => {});
         imageBlobKey = newKey;
@@ -1865,10 +1837,14 @@ export const Actions = {
       if (!existing || (existing.companyId !== company.id && !isAdmin(ctx))) {
         throw new Error("السيارة غير موجودة في أسطول شركتك");
       }
+      // Delete the database row first: the trigger refuses deletion with active
+      // reservations, preserving photos and video when the operation is blocked.
+      try {
+        await db.delete(schema.cars).where(eq(schema.cars.id, args.carId));
+      } catch (error) { rethrowBookingError(error); }
       for (const key of [existing.imageBlobKey, existing.videoBlobKey, existing.videoPosterBlobKey]) {
         if (key) await ctx.blobs.delete(key).catch(() => {});
       }
-      await db.delete(schema.cars).where(eq(schema.cars.id, args.carId));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2109,6 +2085,20 @@ export const Actions = {
     },
   }),
 
+  getBookingStatus: defineAction({
+    description: "Guest-only booking status using the unguessable tracking code provided at reservation. No phone, email, or personal information is returned.",
+    request: z.object({ trackingCode: z.string().trim().length(73) }),
+    response: z.object({ booking: z.object({ id: z.number(), carName: z.string(), companyName: z.string(), status: bookingStatusEnum }).nullable() }),
+    async handler(ctx, args) {
+      if (!/^[a-f0-9-]{36}\.[a-f0-9-]{36}$/i.test(args.trackingCode)) return { booking: null };
+      const hash = await hashPassword(args.trackingCode.toLowerCase(), "booking-tracking-v1");
+      const [booking] = await ctx.db<typeof schema>().select({
+        id: schema.bookings.id, carName: schema.bookings.carName, companyName: schema.bookings.companyName, status: schema.bookings.status,
+      }).from(schema.bookings).where(eq(schema.bookings.trackingHash, hash));
+      return { booking: booking ?? null };
+    },
+  }),
+
   createBooking: defineAction({
     description:
       "Creates a guest booking request for a car (name + phone/WhatsApp, optional email — no account needed); total, delivery fee and first-booking discount are computed on the server.",
@@ -2138,7 +2128,7 @@ export const Actions = {
       days: z.number().int().min(1).max(90).default(1),
       notes: z.string().trim().max(600).default(""),
     }),
-    response: z.object({ booking: bookingSchema }),
+    response: z.object({ booking: bookingSchema, trackingCode: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const guestName = args.customerName.trim();
@@ -2158,31 +2148,17 @@ export const Actions = {
       if (!company || !companyPublic(company)) {
         throw new Error("هذه الشركة غير متاحة للحجز حالياً");
       }
-      const parsed = new Date(`${args.pickupDate}T00:00:00Z`);
-      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== args.pickupDate) {
-        throw new Error("اختر تاريخ استلام صحيحاً");
-      }
-      // Return date, when given, defines the duration on the server.
-      let days = args.days;
-      let returnDate = addDays(args.pickupDate, days);
-      if (args.returnDate) {
-        const diff = Math.round(
-          (Date.parse(`${args.returnDate}T00:00:00Z`) -
-            Date.parse(`${args.pickupDate}T00:00:00Z`)) /
-            86400000,
-        );
-        if (!Number.isFinite(diff) || diff < 1 || diff > 90) {
-          throw new Error("تاريخ الإرجاع يجب أن يكون بعد تاريخ الاستلام (من يوم إلى 90 يوماً)");
-        }
-        days = diff;
-        returnDate = args.returnDate;
-      }
+      if (!dateOnly(args.pickupDate) || !clockTime(args.pickupTime)) throw new Error("اختر تاريخ وساعة استلام صحيحين");
+      const returnDate = args.returnDate || addDays(args.pickupDate, args.days);
+      const returnTime = args.returnTime || args.pickupTime;
+      const period = { pickupDate: args.pickupDate, pickupTime: args.pickupTime, returnDate, returnTime };
+      const { days } = checkedRange(period);
       // Pickup cannot be in the past (one day of timezone slack).
       const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
       if (args.pickupDate < yesterday) {
         throw new Error("تاريخ الاستلام في الماضي، اختر تاريخاً قادماً");
       }
-      if (await hasConfirmedOverlap(ctx, car.id, args.pickupDate, returnDate)) {
+      if (await hasConfirmedOverlap(ctx, car.id, period)) {
         throw new Error("السيارة محجوزة في هذه الفترة. اختر تواريخ أخرى أو سيارة أخرى.");
       }
       const settings = await getSettings(ctx);
@@ -2211,12 +2187,15 @@ export const Actions = {
       const deliveryFee =
         args.pickupType === "city" || car.freeDelivery ? 0 : company.deliveryFee;
       const total = subtotal - discountAmount + deliveryFee;
+      const trackingCode = crypto.randomUUID() + "." + crypto.randomUUID();
+      const trackingHash = await hashPassword(trackingCode, "booking-tracking-v1");
       const [inserted] = await db
         .insert(schema.bookings)
         .values({
           carId: car.id,
           companyId: company.id,
           customerId: null,
+          trackingHash,
           carName: car.name,
           companyName: company.name,
           customerName: guestName,
@@ -2228,7 +2207,7 @@ export const Actions = {
           pickupTime: args.pickupTime,
           returnDate,
           returnLocation: args.returnLocation,
-          returnTime: args.returnTime || args.pickupTime,
+          returnTime,
           days,
           dailyPrice: car.dailyPrice,
           subtotal,
@@ -2241,10 +2220,10 @@ export const Actions = {
           status: "pending",
           notes: args.notes,
         })
-        .returning();
+        .returning().catch(rethrowBookingError);
       if (!inserted) throw new Error("تعذر إرسال طلب الحجز");
       ctx.invalidateQueries();
-      return { booking: toBooking(inserted) };
+      return { booking: toBooking(inserted), trackingCode };
     },
   }),
 
@@ -2277,26 +2256,28 @@ export const Actions = {
       if (!allowed.includes(args.status)) throw new Error("لا يمكن تغيير حالة هذا الحجز بهذا الشكل");
       if (
         args.status === "confirmed" &&
-        (await hasConfirmedOverlap(ctx, booking.carId, booking.pickupDate, booking.returnDate, booking.id))
+        (await hasConfirmedOverlap(ctx, booking.carId, booking, booking.id))
       ) {
         throw new Error("يوجد حجز مؤكد آخر لهذه السيارة في نفس الفترة");
       }
-      await db
-        .update(schema.bookings)
+      const changed = await db.update(schema.bookings)
         .set({ status: args.status })
-        .where(eq(schema.bookings.id, args.bookingId));
+        .where(and(eq(schema.bookings.id, args.bookingId), eq(schema.bookings.status, booking.status)))
+        .returning().catch(rethrowBookingError);
+      if (changed.length !== 1) throw new Error("تغيرت حالة الحجز، حدّث الصفحة وحاول من جديد");
       ctx.invalidateQueries();
       return { ok: true };
     },
   }),
 
   deleteBooking: defineAction({
-    description: "Deletes a booking record (owning company or platform admin).",
+    description: "Admin only: deletes a pending/cancelled booking with no review; preserves completed rental history.",
     request: credentialsSchema.extend({
       bookingId: z.number().int().positive(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireAdmin(ctx);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -2304,12 +2285,14 @@ export const Actions = {
         .where(eq(schema.bookings.id, args.bookingId));
       const booking = rows[0];
       if (!booking) throw new Error("الحجز غير موجود");
-      if (!isAdmin(ctx)) {
-        const company = await authenticateCompany(ctx, args);
-        if (booking.companyId !== company.id) throw new Error("هذا الحجز ليس لشركتك");
+      const reviews = await db.select({id: schema.reviews.id}).from(schema.reviews).where(eq(schema.reviews.bookingId, args.bookingId));
+      if (reviews.length || !["pending", "cancelled"].includes(booking.status)) {
+        throw new Error("لا يمكن حذف حجز مؤكد أو مكتمل أو مرتبط بتقييم");
       }
-      await db.delete(schema.reviews).where(eq(schema.reviews.bookingId, args.bookingId));
-      await db.delete(schema.bookings).where(eq(schema.bookings.id, args.bookingId));
+      const deleted = await db.delete(schema.bookings)
+        .where(and(eq(schema.bookings.id,args.bookingId), eq(schema.bookings.status,booking.status)))
+        .returning();
+      if (deleted.length !== 1) throw new Error("تغيرت حالة الحجز، حدّث الصفحة وحاول من جديد");
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2517,6 +2500,30 @@ export const Actions = {
     },
   }),
 
+  adminSetCompanyVerification: defineAction({
+    description: "Admin confirms that the supplied business identity/reference was independently checked, or withdraws verification. Does not change publication status.",
+    request: z.object({ companyId: z.number().int().positive(), businessRegistration: z.string().trim().max(100), verified: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireAdmin(ctx);
+      const db = ctx.db<typeof schema>();
+      const [c] = await db.select().from(schema.companies).where(eq(schema.companies.id,args.companyId));
+      if (!c) throw new Error("الشركة غير موجودة");
+      if (args.verified && (c.status !== "approved" || !c.businessRegistration || !c.ownerName || !c.country || !c.pickupAddress || c.businessRegistration !== args.businessRegistration)) {
+        throw new Error("يلزم اعتماد الشركة وإكمال الهوية والسجل التجاري وعنوان الاستلام قبل التوثيق");
+      }
+      const changed = await db.update(schema.companies).set({verifiedAt: args.verified ? new Date() : null}).where(and(
+        eq(schema.companies.id,c.id),eq(schema.companies.businessRegistration,c.businessRegistration),
+        eq(schema.companies.name,c.name),eq(schema.companies.ownerName,c.ownerName),
+        eq(schema.companies.country,c.country),eq(schema.companies.city,c.city),
+        eq(schema.companies.pickupAddress,c.pickupAddress),eq(schema.companies.status,c.status),
+      )).returning();
+      if (changed.length !== 1) throw new Error("تغيرت بيانات الشركة، حدّث الصفحة وحاول من جديد");
+      ctx.invalidateQueries();
+      return {ok:true};
+    },
+  }),
+
   adminSetCompanyStatus: defineAction({
     description:
       "Admin only: approves a company on the free plan, activates/extends its paid subscription, ends the paid subscription (back to free, nothing deleted), rejects or suspends it.",
@@ -2607,3 +2614,4 @@ export const Actions = {
     },
   }),
 } satisfies ActionsModule;
+

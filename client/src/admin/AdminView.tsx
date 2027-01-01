@@ -29,12 +29,17 @@ export function AdminView({ state }: { state: State }) {
   const [section, setSection] = useState<"companies" | "bookings" | "cars" | "reviews" | "recoveries" | "reports" | "settings">("companies");
   const [issuedCodes, setIssuedCodes] = useState<Record<number, { code: string; expiresAt: string }>>({});
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["state"] });
+  const invalidate = () => { queryClient.invalidateQueries({ queryKey: ["state"] }); queryClient.invalidateQueries({ queryKey: ["availability"] }); };
 
   const companyAction = useMutation({
     mutationFn: (args: { companyId: number; action: "approve" | "reject" | "suspend" | "extend" | "expire" }) =>
       api.adminSetCompanyStatus(args),
     onSuccess: () => { invalidate(); setNotice(t("تم تحديث حالة الشركة")); },
+    onError: (e) => setError(errMsg(e)),
+  });
+  const verification = useMutation({
+    mutationFn: (args: {companyId: number; businessRegistration: string; verified: boolean}) => api.adminSetCompanyVerification(args),
+    onSuccess: () => { invalidate(); setNotice(t("تم تحديث توثيق الشركة")); },
     onError: (e) => setError(errMsg(e)),
   });
   const deleteCompany = useMutation({
@@ -134,6 +139,8 @@ export function AdminView({ state }: { state: State }) {
                       {c.subscriptionExpiresAt ? fmtDateTime(c.subscriptionExpiresAt) : t("غير مفعّل")}
                     </span>
                     {c.email && <span>{t("البريد:")}{" "}{c.email}</span>}
+                    <span>{t("رقم السجل التجاري (خاص بالإدارة)")}: {c.businessRegistration || "—"}</span>
+                    <span>{t("عنوان الاستلام العام للوكالة")}: {c.pickupAddress || "—"}</span>
                     <span className={c.paymentReference ? "text-[var(--green)]" : ""}>
                       {t("مرجع الدفع:")}{" "}{c.paymentReference || t("لم يُدخل بعد")}
                     </span>
@@ -149,6 +156,15 @@ export function AdminView({ state }: { state: State }) {
                       aria-label={t("مراسلة {0} واتساب", c.name)}
                     >
                       <MessageCircle size={16} /> {" "}{t("واتساب")}{" "}</a>
+                  </div>
+                  <div className="space-y-2 rounded-xl bg-[var(--surface-alt)] p-3 text-sm">
+                    <p className="font-bold">{c.verifiedAt ? t("تم توثيق هوية الشركة") : t("لم يتم توثيق الهوية بعد")}</p>
+                    {c.status === "approved" && !c.verifiedAt && <button type="button" className={ghostBtn}
+                      disabled={!c.businessRegistration || !c.ownerName || !c.country || !c.pickupAddress || verification.isPending}
+                      onClick={() => { if (window.confirm(t("هل تحققت فعلاً من السجل التجاري وهوية الشركة وعنوانها باستخدام مصدر موثوق؟"))) verification.mutate({companyId: c.id, businessRegistration: c.businessRegistration, verified: true}); }}>
+                      {t("تأكيد مراجعة الهوية والسجل")}
+                    </button>}
+                    {c.verifiedAt && <button type="button" className={ghostBtn} disabled={verification.isPending} onClick={() => verification.mutate({companyId:c.id,businessRegistration:c.businessRegistration,verified:false})}>{t("إلغاء التوثيق")}</button>}
                   </div>
                   <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-3">
                     {c.status === "pending" && (
@@ -751,3 +767,4 @@ function AdminSettingsForm({ state, onSaved }: { state: State; onSaved: () => vo
     </form>
   );
 }
+

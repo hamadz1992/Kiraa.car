@@ -9,6 +9,9 @@ import { InstallBanner } from "./install";
 import { api, type ApiResponse } from "./api";
 import { AdminView } from "./admin/AdminView";
 import { ImageEditor } from "./ImageEditor";
+import { CompanyPlanning } from "./CompanyPlanning";
+import { GuestTracking } from "./GuestTracking";
+import { rentalRange } from "../../server/src/booking-time";
 import { countryName, currencyCodes, currencyName, defaultCurrencyForCountry, detectLang, dialCodeForCountry, getLang, isRtl, LANGS, locale, money, num, setLang as setCurrentLang, sortedCountries, t, translateServerError, type Lang } from "./i18n";
 
 export const FIELDS = actionFields<typeof Actions>();
@@ -101,6 +104,13 @@ export function waLink(phone: string, text?: string): string {
   if (digits.startsWith("00")) digits = digits.slice(2);
   return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ""}`;
 }
+function AgencyMapLink({ company }: { company: CompanyT }) {
+  if (!company.pickupAddress) return null;
+  const address = [company.pickupAddress, company.city, countryName(company.country)].filter(Boolean).join(", ");
+  return <a className={ghostBtn} href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">
+    <MapPin size={16} /> {t("عرض عنوان الوكالة على الخريطة")}
+  </a>;
+}
 export function errMsg(e: unknown): string {
   return e instanceof Error
     ? translateServerError(e.message)
@@ -151,6 +161,33 @@ async function imageUrlToFile(url: string): Promise<File> {
   if (!res.ok) throw new Error(t("تعذر جلب صورة السيارة الحالية، جرّب من نموذج تعديل السيارة"));
   const blob = await res.blob();
   return new File([blob], "car.jpg", { type: blob.type || "image/jpeg" });
+}
+
+// Import public cross-origin images in the browser instead of asking the
+// application server to access arbitrary hosts. Send only validated image bytes.
+async function importPhotoInBrowser(value: string): Promise<File> {
+  const failure = t("تعذر استيراد الصورة من الرابط، حمّلها وارفعها من جهازك");
+  const limit = 10 * 1024 * 1024;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error(failure);
+    const response = await fetch(url, { credentials: "omit", mode: "cors", redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
+    const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+    if (!response.ok || !["image/jpeg", "image/png", "image/webp"].includes(type) ||
+        Number(response.headers.get("content-length") ?? 0) > limit || !response.body) throw new Error(failure);
+    const reader = response.body.getReader();
+    const parts: ArrayBuffer[] = [];
+    let size = 0;
+    for (;;) {
+      const result = await reader.read();
+      if (result.done) break;
+      size += result.value.byteLength;
+      if (size > limit) { await reader.cancel(); throw new Error(failure); }
+      const copy = new Uint8Array(result.value.byteLength); copy.set(result.value);
+      parts.push(copy.buffer);
+    }
+    return new File(parts, "imported-car", { type });
+  } catch { throw new Error(failure); }
 }
 
 /** Read a video file's duration and capture a poster frame, in the browser. */
@@ -1140,7 +1177,7 @@ export function BookingCard({
   canManage: boolean;
   busy: boolean;
   onStatus: (status: BookingT["status"]) => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const st = BOOKING_STATUS[booking.status] ?? BOOKING_STATUS.pending!;
@@ -1238,7 +1275,7 @@ export function BookingCard({
             <button type="button" className={ghostBtn} disabled={busy} onClick={() => onStatus("cancelled")}>
               <XCircle size={16} /> {" "}{t("إلغاء")}{" "}</button>
           )}
-          {confirmDelete ? (
+          {onDelete && ["pending", "cancelled"].includes(booking.status) && (confirmDelete ? (
             <>
               <button
                 type="button"
@@ -1253,7 +1290,7 @@ export function BookingCard({
           ) : (
             <button type="button" className={ghostBtn} disabled={busy} onClick={() => setConfirmDelete(true)}>
               <Trash2 size={16} /> {" "}{t("حذف")}{" "}</button>
-          )}
+          ))}
         </div>
       )}
     </article>
@@ -1324,9 +1361,8 @@ function CarForm({
 
   const save = useMutation({
     mutationFn: async () => {
-      const processed = file
-        ? await processImage(file, imageMaxDimension, imageMaxBytes)
-        : null;
+      const source = file || (imageUrl.trim() ? await importPhotoInBrowser(imageUrl.trim()) : null);
+      const processed = source ? await processImage(source, imageMaxDimension, imageMaxBytes) : null;
       const image = processed ? await fileToBase64(processed) : null;
       const car = {
         city: carCity.trim(),
@@ -1343,9 +1379,9 @@ function CarForm({
         freeDelivery,
         available,
         description: description.trim(),
-        imageUrl: file ? "" : imageUrl.trim(),
+        imageUrl: "",
         image: image ? { dataBase64: image.dataBase64, mimeType: image.mimeType } : null,
-        removeImage: removeImage && !file,
+        removeImage: removeImage && !source,
       };
       const auth = {
         companyPhone: creds?.phone ?? "",
@@ -1509,6 +1545,7 @@ function CarForm({
           onChange={(e) => setImageUrl(e.target.value)}
           placeholder="https://example.com/car.jpg"
         />
+        <p className="text-xs text-[var(--dim)]">{t("يُستورد الرابط من متصفحك؛ إذا منع الموقع الاستيراد، حمّل الصورة وارفعها من جهازك.")}</p>
       </Field>
       <p className="text-xs font-semibold leading-6 text-[var(--dim)]">
         {t("صورة باقتك (")}{plan === "paid" ? t("المدفوعة") : t("المجانية")}{t("): حتى")}{" "}{imageMaxDimension} {" "}{t("بكسل و")}{mb(imageMaxBytes)}{t(". الصور الأكبر تُصغَّر وتُضغط تلقائياً عند الرفع من جهازك مع الحفاظ على أبعادها النسبية، وصورة الرابط تُستورد وتُفحص بنفس حدود باقتك. إن اخترت ملفاً ورابطاً معاً يُعتمد الملف.")}{" "}</p>
@@ -1604,7 +1641,7 @@ function PlanComparison({ settings }: { settings: Settings }) {
       paid: t("حتى {0} ثانية و{1}", settings.videoMaxSeconds, mb(settings.videoMaxBytes)),
     },
     { label: t("استقبال طلبات الحجز"), free: yes, paid: yes },
-    { label: t("شارة شركة موثقة بعد الاعتماد"), free: yes, paid: yes },
+    { label: t("شارة شركة موثقة بعد مراجعة الإدارة"), free: yes, paid: yes },
   ];
   return (
     <div className="space-y-2">
@@ -1686,7 +1723,7 @@ function TrustSections({ settings }: { settings: Settings }) {
     },
     {
       q: t("ماذا تعني شارة «شركة موثقة»؟"),
-      a: t("تعني أن إدارة المنصة راجعت تسجيل الشركة واعتمدتها للعرض على المنصة. اقرأ دائماً شروط الشركة: التأمين والكيلومترات المشمولة وسياسة الإلغاء ظاهرة في بطاقة كل سيارة."),
+      a: t("تعني أن إدارة المنصة أكدت مراجعة هوية الشركة ومرجع سجلها التجاري. لا تضمن الشارة جودة الكراء؛ اقرأ شروط الشركة دائماً."),
     },
     {
       q: t("عندي شركة كراء، كيف أعرض سياراتي؟"),
@@ -1848,7 +1885,6 @@ function HomeView({
   const [sort, setSort] = useState("priceAsc");
   const [transmission, setTransmission] = useState("all");
   const [query, setQuery] = useState("");
-  const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [minStars, setMinStars] = useState(0);
   const [diffReturn, setDiffReturn] = useState(search.returnLocation !== "");
   const [searchError, setSearchError] = useState("");
@@ -1880,6 +1916,15 @@ function HomeView({
     [state.companies],
   );
 
+  const period = { pickupDate: search.date, pickupTime: search.time, returnDate: search.returnDate, returnTime: search.returnTime || search.time };
+  const validPeriod = rentalRange(period) !== null;
+  const availability = useQuery({
+    queryKey: ["availability", period],
+    queryFn: () => api.getAvailability(period),
+    enabled: validPeriod,
+    refetchInterval: 20000,
+  });
+  const availableIds = useMemo(() => new Set(availability.data?.availableCarIds ?? []), [availability.data]);
   const days = Math.max(1, daysBetween(search.date, search.returnDate) || search.days);
   const update = (patch: Partial<SearchParams>) => {
     const next = { ...search, ...patch };
@@ -1895,7 +1940,7 @@ function HomeView({
       if (companyFilter && car.companyId !== companyFilter) return false;
       if (category !== "all" && car.category !== category) return false;
       if (transmission !== "all" && car.transmission !== transmission) return false;
-      if (onlyAvailable && !car.available) return false;
+      if (!car.available || !availableIds.has(car.id)) return false;
       if (minStars > 0 && (car.ratingCount === 0 || car.ratingAverage < minStars)) return false;
       if (query.trim() && !`${car.name} ${car.companyName}`.includes(query.trim())) return false;
       return true;
@@ -1919,10 +1964,10 @@ function HomeView({
       return sort === "priceDesc" ? -diff : diff;
     });
     return list;
-  }, [state.cars, state.settings.exchangeRates, search.country, search.city, companyFilter, category, transmission, onlyAvailable, minStars, query, sort]);
+  }, [state.cars, state.settings.exchangeRates, search.country, search.city, companyFilter, category, transmission, availableIds, minStars, query, sort]);
 
   const filtersActive =
-    category !== "all" || transmission !== "all" || query.trim() !== "" || onlyAvailable || minStars > 0;
+    category !== "all" || transmission !== "all" || query.trim() !== "" || minStars > 0;
   // Extra fields and filters appear only once there are results to refine.
   const showRefinements = cars.length > 0 || filtersActive;
   const pickupHint = PICKUPS.find((p) => p.value === search.pickupType)?.hint ?? "";
@@ -1948,7 +1993,9 @@ function HomeView({
     if (daysBetween(search.date, search.returnDate) > 90) {
       return setSearchError(t("أقصى مدة كراء في الطلب الواحد 90 يوماً"));
     }
+    if (!validPeriod) return setSearchError(t("اختر تواريخ وساعات استلام وإرجاع صحيحة (من يوم إلى 90 يوماً)"));
     setSearchError("");
+    void availability.refetch();
     resultsRef.current?.scrollIntoView({ behavior: "smooth" });
   }
 
@@ -1975,7 +2022,7 @@ function HomeView({
             <h1 className="mt-3 text-3xl font-black leading-tight">
               {t("اكرِ سيارتك أينما كنت في العالم")}
               <span className="mt-1 block text-lg font-bold text-[var(--accent)]">
-                {t("شركات كراء موثقة من أي بلد ومدينة — قارن الأسعار الإجمالية والشروط بعملتك واحجز في دقيقة")}
+                {t("شركات كراء معتمدة من أي بلد ومدينة — قارن الأسعار الإجمالية والشروط بعملتك واحجز في دقيقة")}
               </span>
             </h1>
             {allCities.length > 0 ? (
@@ -2254,10 +2301,7 @@ function HomeView({
                   <option value={4.5}>{t("{0} نجوم فأكثر", avgLabel(4.5))}</option>
                 </select>
               </Field>
-              <label className="flex items-end gap-2 pb-2 text-sm font-bold text-[var(--text)]">
-                <input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} className="h-5 w-5" />
-                {t("المتاحة فقط")}
-              </label>
+
             </div>
           </>
         )}
@@ -2284,6 +2328,13 @@ function HomeView({
               <Store size={18} /> {t("سجّل شركتك")}
             </button>
           </div>
+        ) : !validPeriod ? (
+          <Notice kind="info">{t("اختر تواريخ وساعات استلام وإرجاع صحيحة (من يوم إلى 90 يوماً)")}</Notice>
+        ) : availability.isError || availability.isPending ? (
+          <Notice kind={availability.isError ? "error" : "info"}>
+            {availability.isError ? t("تعذر التحقق من توفر السيارات، حاول مجدداً") : t("جارٍ التحقق من توفر السيارات…")}
+            {availability.isError && <button type="button" className={ghostBtn} onClick={() => void availability.refetch()}>{t("إعادة المحاولة")}</button>}
+          </Notice>
         ) : cars.length === 0 ? (
           <div className="space-y-3 rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center">
             <Search size={44} className="mx-auto text-[var(--dim)]" strokeWidth={1.2} />
@@ -2298,7 +2349,6 @@ function HomeView({
                 setCategory("all");
                 setTransmission("all");
                 setQuery("");
-                setOnlyAvailable(false);
                 setMinStars(0);
                 setCompanyFilter(null);
                 update({ country: "", city: "" });
@@ -2351,6 +2401,7 @@ function HomeView({
           <RateCompanyForm />
         </section>
 
+        <GuestTracking />
         <TrustSections settings={settings} />
       </div>
     </div>
@@ -2464,6 +2515,7 @@ function CompaniesView({
                   <Badge>{t("كيلومترات غير محدودة")}</Badge>
                 ) : null}
               </div>
+              {c.pickupAddress && <p className="text-sm font-semibold text-[var(--dim)]"><MapPin size={15} className="inline" /> {c.pickupAddress}</p>}
               {c.cancellationPolicy && (
                 <p className="text-sm font-semibold leading-6 text-[var(--dim)]">
                   {t("سياسة الإلغاء:")}{" "}{c.cancellationPolicy}
@@ -2472,6 +2524,7 @@ function CompaniesView({
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={`${primaryBtn} flex-1`} onClick={() => onShowCars(c.id)}>
                   <Car size={18} /> {" "}{t("عرض سياراتها")}{" "}</button>
+                <AgencyMapLink company={c} />
                 <a className={ghostBtn} href={`tel:${c.phone}`} aria-label={t("الاتصال بـ{0}", c.name)}>
                   <Phone size={16} /> {" "}{t("اتصال")}{" "}</a>
                 <a
@@ -2506,7 +2559,7 @@ function CarDetail({
   displayCurrency: string;
   setDisplayCurrency: (code: string) => void;
   onBack: () => void;
-  onBooked: (booking: BookingT) => void;
+  onBooked: (booking: BookingT, trackingCode: string) => void;
 }) {
   const queryClient = useQueryClient();
   const company = state.companies.find((c) => c.id === car.companyId);
@@ -2521,6 +2574,14 @@ function CarDetail({
   const [diffReturn, setDiffReturn] = useState(search.returnLocation !== "");
   const [returnLocation, setReturnLocation] = useState(search.returnLocation);
   const days = Math.max(1, daysBetween(date, returnDate) || 1);
+  const period = { pickupDate: date, pickupTime: time, returnDate, returnTime: returnTime || time };
+  const validPeriod = rentalRange(period) !== null;
+  const availability = useQuery({
+    queryKey: ["availability", period],
+    queryFn: () => api.getAvailability(period),
+    enabled: validPeriod, refetchInterval: 15000,
+  });
+  const isAvailable = validPeriod && !availability.isError && availability.data?.availableCarIds.includes(car.id) === true;
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -2551,9 +2612,10 @@ function CarDetail({
         days,
         notes: notes.trim(),
       }),
-    onSuccess: ({ booking }) => {
+    onSuccess: ({ booking, trackingCode }) => {
       queryClient.invalidateQueries({ queryKey: ["state"] });
-      onBooked(booking);
+      queryClient.invalidateQueries({ queryKey: ["availability"] });
+      onBooked(booking, trackingCode);
     },
     onError: (e) => setError(errMsg(e)),
   });
@@ -2568,6 +2630,7 @@ function CarDetail({
     if (!date || !returnDate) return setError(t("اختر تاريخي الاستلام والإرجاع"));
     if (daysBetween(date, returnDate) < 1 || daysBetween(date, returnDate) > 90)
       return setError(t("تاريخ الإرجاع يجب أن يكون بعد تاريخ الاستلام (من يوم إلى 90 يوماً)"));
+    if (!isAvailable) return setError(t("السيارة غير متاحة للفترة المحددة أو تعذر تأكيد توفرها"));
     if (diffReturn && returnLocation.trim().length < 2)
       return setError(t("اكتب مكان الإرجاع المختلف أو ألغِ الخيار"));
     setError("");
@@ -2688,6 +2751,7 @@ function CarDetail({
                 {t("سياسة الإلغاء:")}{" "}{company.cancellationPolicy || t("اسأل الشركة قبل تأكيد الحجز")}
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
+                <AgencyMapLink company={company} />
                 <a className={ghostBtn} href={`tel:${company.phone}`} aria-label={t("الاتصال بـ{0}", company.name)}>
                   <Phone size={16} /> {company.phone}
                 </a>
@@ -2912,7 +2976,11 @@ function CarDetail({
           )}
         </div>
         {error && <Notice kind="error">{error}</Notice>}
-        <button type="submit" className={`${primaryBtn} w-full text-lg`} disabled={book.isPending || !car.available}>
+        {validPeriod && !isAvailable && <Notice kind={availability.isPending ? "info" : "error"}>
+          {availability.isPending ? t("جارٍ التحقق من توفر السيارات…") : t("السيارة غير متاحة للفترة المحددة أو تعذر تأكيد توفرها")}
+          {availability.isError && <button type="button" className={ghostBtn} onClick={() => void availability.refetch()}>{t("إعادة المحاولة")}</button>}
+        </Notice>}
+        <button type="submit" className={`${primaryBtn} w-full text-lg`} disabled={book.isPending || !isAvailable}>
           {book.isPending ? t("جارٍ إرسال الطلب…") : t("أرسل طلب الحجز")}
         </button>
         <p className="text-center text-xs font-semibold text-[var(--dim)]">
@@ -2925,10 +2993,12 @@ function CarDetail({
 function Confirmation({
   state,
   booking,
+  trackingCode,
   onHome,
 }: {
   state: State;
   booking: BookingT;
+  trackingCode: string;
   onHome: () => void;
 }) {
   const company = state.companies.find((c) => c.id === booking.companyId);
@@ -2941,6 +3011,7 @@ function Confirmation({
         <p className="text-sm font-semibold leading-7 text-[var(--dim)]">
           {t("رقم الطلب")}{" "}<span className="font-black text-[var(--text)]">#{booking.id}</span> {" "}{t("— الحالة: بانتظار تأكيد")}{" "}{booking.companyName}{t(". ستتواصل معك الشركة على رقمك")}{" "}{booking.phone} {" "}{t("لتأكيد الحجز وطريقة الدفع.")}{" "}</p>
       </div>
+      <GuestTracking initialCode={trackingCode} />
       <div className="space-y-2 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-sm font-bold text-[var(--dim)] shadow-sm">
         <div className="flex justify-between"><span>{t("السيارة")}</span><span className="text-[var(--text)]">{booking.carName}</span></div>
         <div className="flex justify-between"><span>{t("الشركة")}</span><span className="text-[var(--text)]">{booking.companyName}</span></div>
@@ -3747,7 +3818,7 @@ function CompanyDashboardView({
   onLogout: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [section, setSection] = useState<"cars" | "bookings" | "profile">("cars");
+  const [section, setSection] = useState<"cars" | "bookings" | "calendar" | "profile">("cars");
   const [editingCar, setEditingCar] = useState<CarT | "new" | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -3766,23 +3837,27 @@ function CompanyDashboardView({
     queryKey: ["dashboard", creds.token],
     queryFn: () =>
       api.companyDashboard({ phone: creds.phone, password: "", sessionToken: creds.token }),
+    refetchInterval: 20000,
   });
 
+  const previouslySeen = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    if (!dash.data) return;
+    const ids = new Set(dash.data.bookings.filter((b) => b.status === "pending").map((b) => b.id));
+    const previous = previouslySeen.current;
+    if (previous && [...ids].some((id) => !previous.has(id))) {
+      setNotice(t("وصل طلب حجز جديد"));
+    }
+    previouslySeen.current = ids;
+  }, [dash.data]);
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["state"] });
+    queryClient.invalidateQueries({ queryKey: ["availability"] });
   };
 
   const bookingAction = useMutation({
-    mutationFn: async (args: { bookingId: number; status?: BookingT["status"]; del?: boolean }) => {
-      if (args.del) {
-        return api.deleteBooking({
-          companyPhone: creds.phone,
-          companyPassword: creds.password,
-          sessionToken: creds.token,
-          bookingId: args.bookingId,
-        });
-      }
+    mutationFn: async (args: { bookingId: number; status: BookingT["status"] }) => {
       return api.updateBookingStatus({
         companyPhone: creds.phone,
         companyPassword: creds.password,
@@ -3967,11 +4042,12 @@ function CompanyDashboardView({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5">
+      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 sm:grid-cols-4">
         {(
           [
             ["cars", t("سياراتي")],
             ["bookings", t("الحجوزات{0}", pendingBookings ? ` (${pendingBookings})` : "")],
+            ["calendar", t("رزنامة الحجوزات")],
             ["profile", t("ملف الشركة")],
           ] as const
         ).map(([v, l]) => (
@@ -4143,12 +4219,13 @@ function CompanyDashboardView({
                 canManage
                 busy={bookingAction.isPending}
                 onStatus={(status) => bookingAction.mutate({ bookingId: b.id, status })}
-                onDelete={() => bookingAction.mutate({ bookingId: b.id, del: true })}
               />
             ))
           )}
         </div>
       )}
+
+      {section === "calendar" && <CompanyPlanning cars={cars} bookings={bookings} />}
 
       {section === "profile" && (
         <CompanyProfileForm
@@ -4186,6 +4263,8 @@ function CompanyProfileForm({
 }) {
   const [name, setName] = useState(company.name);
   const [ownerName, setOwnerName] = useState(company.ownerName);
+  const [pickupAddress, setPickupAddress] = useState(company.pickupAddress);
+  const [businessRegistration, setBusinessRegistration] = useState(company.businessRegistration);
   const [country, setCountry] = useState(company.country);
   const [city, setCity] = useState(company.city);
   const [currency, setCurrency] = useState(company.currency);
@@ -4208,6 +4287,8 @@ function CompanyProfileForm({
         sessionToken: creds.token,
         name: name.trim(),
         ownerName: ownerName.trim(),
+        pickupAddress: pickupAddress.trim(),
+        businessRegistration: businessRegistration.trim(),
         country,
         city: city.trim(),
         currency,
@@ -4260,6 +4341,14 @@ function CompanyProfileForm({
         </Field>
         <Field label={t("اسم صاحب الشركة")}>
           <input {...FIELDS.saveCompanyProfile.ownerName} aria-label={t("اسم صاحب الشركة")} className={inputCls} value={ownerName} onChange={(e) => setOwnerName(e.target.value)} />
+        </Field>
+        <Field label={t("عنوان الاستلام العام للوكالة")}>
+          <input maxLength={240} className={inputCls} value={pickupAddress} onChange={(e) => setPickupAddress(e.target.value)} />
+          <p className="text-xs text-[var(--dim)]">{t("سيظهر هذا العنوان للزبائن على الخريطة. أدخل عنوان مقر الوكالة فقط.")}</p>
+        </Field>
+        <Field label={t("رقم السجل التجاري (خاص بالإدارة)")}>
+          <input maxLength={100} className={inputCls} value={businessRegistration} onChange={(e) => setBusinessRegistration(e.target.value)} />
+          <p className="text-xs text-[var(--dim)]">{t("يتحقق منه مدير المنصة يدوياً قبل ظهور شارة التوثيق.")}</p>
         </Field>
         <Field label={t("البلد *")}>
           <CountrySelect
@@ -4374,7 +4463,7 @@ export function App() {
     }
   };
   const [selectedCarId, setSelectedCarId] = useState<number | null>(null);
-  const [confirmation, setConfirmation] = useState<BookingT | null>(null);
+  const [confirmation, setConfirmation] = useState<{ booking: BookingT; trackingCode: string } | null>(null);
   const [authScreen, setAuthScreen] = useState<{ mode: "login" | "register" } | null>(null);
   const [session, setSession] = useState<Session | null>(() => {
     try {
@@ -4603,7 +4692,8 @@ export function App() {
       {state && !showAuth && confirmation && (
         <Confirmation
           state={state}
-          booking={confirmation}
+          booking={confirmation.booking}
+          trackingCode={confirmation.trackingCode}
           onHome={() => {
             setConfirmation(null);
             setSelectedCarId(null);
@@ -4620,7 +4710,7 @@ export function App() {
           displayCurrency={displayCurrency}
           setDisplayCurrency={setDisplayCurrency}
           onBack={() => setSelectedCarId(null)}
-          onBooked={(booking) => setConfirmation(booking)}
+          onBooked={(booking, trackingCode) => setConfirmation({ booking, trackingCode })}
         />
       )}
       {state && !showAuth && !confirmation && !selectedCar && tab === "home" && (
@@ -4741,3 +4831,4 @@ export function App() {
     </div>
   );
 }
+
