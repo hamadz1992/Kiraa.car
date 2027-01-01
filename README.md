@@ -16,7 +16,7 @@ the same app.
   (`client/src/assets/hero-cars.webp`).
 - `server/src/` — server actions (`actions.ts`) and database schema
   (`schema.ts`, Drizzle ORM / SQLite).
-- `drizzle/` — all SQL migrations (0001–0013) and the migration journal.
+- `drizzle/` — all SQL migrations (0001–0014) and the migration journal.
 - `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.base.json`,
   `space.json`, `DATA-PLAN.md`, and this README.
 
@@ -50,9 +50,9 @@ the same app.
   suspends a company by itself — suspension happens only after admin
   confirmation in the admin panel.
 - Security: platform admin is strictly the Space owner; login and
-  recovery attempts are throttled; image-URL import is https-only,
-  refuses IP-literal hosts on every redirect hop, and streams with a
-  hard byte cap at the plan limit plus a 15-second deadline.
+  recovery attempts are throttled; image-URL import now happens in the browser, not on the server. It
+  uses HTTPS, CORS, a deadline and bounded bytes, then submits the image
+  through the existing server-side plan validation.
 - Account recovery delivery: no SMS provider is configured. The admin
   issues a one-time code (stored only as a salted hash, 15-minute
   validity, attempt/resend limits) from the admin "Account recovery"
@@ -68,3 +68,45 @@ database/blob storage. Inside that environment the build is
 package is intended for code review and for rebuilding inside Muse,
 not as a standalone deployable. No environment variables or secrets are
 required by the app code itself.
+
+
+## Booking integrity and agency tools (migration 0014)
+
+- Availability searches use valid local pickup/return dates and hours. Public
+  availability returns car IDs only, not customer details.
+- SQLite prevents overlapping confirmed reservations, including simultaneous
+  confirmations, and rejects new duplicate company identities. Existing
+  duplicate accounts/overlaps are retained for manual reconciliation.
+- Agencies can cancel bookings but cannot delete booking/review history.
+  Admin deletion of individual bookings is limited to pending/cancelled
+  bookings without reviews. Active reservations block deletion of their car.
+- Monthly agency calendar includes booking-value totals by currency and
+  occupied booking-hour share for the current fleet. These are not actual
+  payments, profit or vehicle telemetry.
+- Guests receive a private high-entropy tracking code on new bookings;
+  only its hash is stored. A live status card polls while open. The agency
+  dashboard polls for new requests and shows an in-app notification.
+  This is not SMS, email, push, or background delivery.
+- Agencies may publish their business pickup address with a map search link.
+  Business registration reference is private to the agency and admin.
+  Publication approval is separate from manual verification. The admin must
+  actually review identity, registration and address before granting a badge;
+  changing those details clears the badge. Existing approved companies remain
+  listed but need manual verification for the badge.
+
+### Upgrade safely
+Back up the live database **and** media blobs, then apply migration 0014 and
+build the client and server together in Muse. Test on a staging copy before
+publishing. Avoid running the new client against the old server. Existing
+bookings without tracking codes are unchanged; the feature applies to new
+bookings. Old browser sessions remain subject to the existing authentication
+model. Image links that block CORS must be downloaded and uploaded manually.
+Independent hosting and full catalogue pagination remain future work.
+
+### Local regression tests
+These tests require no Muse credentials or live database:
+```sh
+node --test tests/booking-time.test.mjs  # Node 22.18+ / 24
+python3 tests/database_integrity.py
+```
+Full build and typecheck still require the Muse SDK and pinned dependencies.

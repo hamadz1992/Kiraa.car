@@ -34,6 +34,13 @@ suspension is only after admin confirmation (`adminResolveReport` "kept").
 Platform admin is strictly the Space owner. Auth attempts are throttled
 (migration `0012_auth_attempts`); reports use migration `0013_reports`.
 Recovery-code attempts are claimed with one atomic conditional update so
-parallel guesses cannot bypass the attempt cap. Image-URL import is
-https-only, refuses IP-literal hosts on every redirect hop, and streams
-with a hard byte cap at the plan limit plus a 15-second deadline.
+parallel guesses cannot bypass the attempt cap. Image-URL import now occurs in the browser via bounded HTTPS/CORS;
+the application server receives only image bytes and validates the plan
+limits. It never fetches user-supplied URLs.
+
+
+Migration 0014 adds booking integrity/indexes, guest tracking code hashes and
+agency-owned public pickup addresses plus private business registration
+references and manual verification timestamps. No new external storage or
+live provider is required. Guest and agency status notifications are in-app
+polling. Map links are user-initiated external address searches only.
