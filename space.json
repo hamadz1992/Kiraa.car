@@ -1,8 +1,0 @@
-{
-  "description": "A car rental app for the user's company where customers search by pickup location and rental duration, compare cars with prices and specs, and submit booking requests, while the owner manages his cars and prices.",
-  "entry": "client/dist/index.html",
-  "name": "تطبيق تأجير السيارات",
-  "platformVersion": 33,
-  "runtime": "typescript",
-  "slug": "ttbyq-t-jyr-lsyrt"
-}
